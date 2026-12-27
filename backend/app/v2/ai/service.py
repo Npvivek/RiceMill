@@ -18,6 +18,7 @@ from app.v2.ai.graph import MAX_ACTIVE_SECONDS, DeterministicNodes, AnalysisStat
 from app.v2.ai.tools import AnalysisTools, DatasetSnapshot, LedgerRow
 from app.v2.checkpoints import put_checkpoint
 from app.v2.imports.models import ImportFailure
+from app.v2.imports.parser import classify_transaction_formula
 from app.v2.imports.service import PostgresImportRepository
 from app.v2.workspaces import WorkspaceAccess
 
@@ -130,6 +131,47 @@ class PostgresAnalysisRepository:
                    source_refs, limitations, suggested_check
             from public.findings where analysis_run_id = :run order by created_at, id
         """), {"run": run_id}).mappings()]
+        evidence_ids: list[UUID] = []
+        seen_ids: set[UUID] = set()
+        for finding in result["findings"]:
+            for raw_id in finding.get("source_refs") or []:
+                try:
+                    parsed_id = UUID(str(raw_id))
+                except ValueError:
+                    continue
+                if parsed_id not in seen_ids:
+                    seen_ids.add(parsed_id)
+                    evidence_ids.append(parsed_id)
+        evidence_map: dict[str, dict[str, Any]] = {}
+        if evidence_ids:
+            ev_rows = session.execute(text("""
+                select t.id, t.transaction_date, t.description, t.direction, t.amount, t.category,
+                       s.sheet_name, s.row_number, s.raw_cells
+                from public.transactions t
+                join public.source_rows s on s.id = t.source_row_id
+                where t.workspace_id = :workspace and t.id = any(cast(:ids as uuid[]))
+            """), {"workspace": workspace_id, "ids": [str(item) for item in evidence_ids]}).mappings().all()
+            for ev in ev_rows:
+                amount = Decimal(ev["amount"])
+                evidence_map[str(ev["id"])] = {
+                    "id": ev["id"],
+                    "transaction_date": ev["transaction_date"],
+                    "description": ev["description"],
+                    "direction": ev["direction"],
+                    "amount": f"{amount:.2f}",
+                    "category": ev["category"],
+                    "source_sheet": ev["sheet_name"],
+                    "source_row": ev["row_number"],
+                    "value_source": classify_transaction_formula(
+                        ev["raw_cells"] if isinstance(ev["raw_cells"], dict) else {}, amount,
+                    ),
+                }
+        for finding in result["findings"]:
+            finding["evidence"] = [
+                evidence_map[str(raw_id)]
+                for raw_id in (finding.get("source_refs") or [])
+                if str(raw_id) in evidence_map
+            ]
         result["tool_calls"] = [dict(item) for item in session.execute(text("""
             select id, tool_name, input, result, created_at from public.tool_results
             where analysis_run_id = :run order by created_at, id

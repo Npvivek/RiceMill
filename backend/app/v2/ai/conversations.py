@@ -144,19 +144,39 @@ class ConversationService:
         self._answer(user_id, thread_id, thread["dataset_version_id"], content, "chat")
         return self.get(user_id, thread_id)
 
+    def _dataset_meta(self, user_id: UUID, version_id: UUID) -> dict[str, Any] | None:
+        with self.repository._session(user_id) as session:
+            workspace = self.repository._workspace(session, user_id)
+            row = session.execute(text("""
+                select min(transaction_date) as earliest_date, max(transaction_date) as latest_date,
+                       count(*)::int as transaction_count
+                from public.transactions
+                where workspace_id = :workspace and dataset_version_id = :version
+            """), {"workspace": workspace.id, "version": version_id}).mappings().first()
+        if not row or not row["earliest_date"] or not row["latest_date"]:
+            return None
+        return {
+            "earliest_date": row["earliest_date"].isoformat(),
+            "latest_date": row["latest_date"].isoformat(),
+            "transaction_count": row["transaction_count"],
+        }
+
     def _generate(self, user_id: UUID, thread_id: UUID, version_id: UUID,
                   history: list[dict[str, str]], mode: Literal["chat", "anomalies"]) -> TurnResult:
         if not self.api_key:
             raise ConversationFailure("ai_not_configured", "AI provider is not configured.", 503)
         tools = AnalysisTools(self.repository, user_id)
         dispatcher = ToolDispatcher(tools, version_id)
+        dataset_meta = self._dataset_meta(user_id, version_id)
         try:
             with OpenRouterClient(self.api_key, model=self.model) as model:
                 if mode == "chat":
                     with scoped_chat_checkpointer(self.runtime_url, user_id) as saver:
                         return run_turn(mode=mode, history=history, dispatcher=dispatcher,
-                                        model=model, checkpointer=saver, thread_id=thread_id)
-                return run_turn(mode=mode, history=history, dispatcher=dispatcher, model=model)
+                                        model=model, checkpointer=saver, thread_id=thread_id,
+                                        dataset_meta=dataset_meta)
+                return run_turn(mode=mode, history=history, dispatcher=dispatcher,
+                                model=model, dataset_meta=dataset_meta)
         except ProviderRejected as error:
             raise ConversationFailure("ai_rejected", str(error), 503) from error
 

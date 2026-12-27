@@ -25,6 +25,7 @@ def record() -> ImportResult:
 class FakeService:
     def __init__(self) -> None:
         self.user_ids = []
+        self.last_filters: dict[str, object] = {}
 
     def create_import(self, user_id, token, name, content, proposed_hash=None):
         self.user_ids.append(user_id)
@@ -36,12 +37,16 @@ class FakeService:
         self.user_ids.append(user_id)
         return ImportPage((record(),), page, page_size, 1)
 
-    def get_import(self, user_id, import_id, page, page_size):
+    def get_import(self, user_id, import_id, page, page_size, focus_transaction_id=None,
+                   q=None, direction=None, sheet=None, sort="date_desc"):
         self.user_ids.append(user_id)
+        self.last_filters = {"focus": focus_transaction_id, "q": q, "direction": direction,
+                             "sheet": sheet, "sort": sort}
         assert import_id == IMPORT
         transaction = TransactionRecord(TRANSACTION, "Income", 2, date(2026, 9, 1),
                                         "Rice sale", "income", Decimal("12.50"), "Other income")
-        return ImportDetail(record(), (transaction,), page, page_size, 1)
+        return ImportDetail(record(), (transaction,), page, page_size, 1,
+                            available_sheets=("Income",), filtered_total=1)
 
 
 def client_for(service: FakeService) -> TestClient:
@@ -88,4 +93,21 @@ def test_get_import_returns_paginated_transactions() -> None:
     assert response.status_code == 200
     assert response.json()["transactions"][0]["amount"] == "12.50"
     assert response.json()["import_record"]["id"] == str(IMPORT)
+    assert response.json()["available_sheets"] == ["Income"]
+    assert response.json()["filtered_total"] == 1
     assert service.user_ids == [USER]
+
+
+def test_get_import_forwards_filters_and_rejects_invalid_sort() -> None:
+    service = FakeService()
+    try:
+        ok = client_for(service).get(
+            f"/v2/imports/{IMPORT}?q=Rice&direction=income&sheet=Income&sort=amount_desc"
+        )
+        bad = client_for(service).get(f"/v2/imports/{IMPORT}?sort=drop_table")
+    finally:
+        app.dependency_overrides.clear()
+    assert ok.status_code == 200
+    assert service.last_filters == {"focus": None, "q": "Rice", "direction": "income",
+                                    "sheet": "Income", "sort": "amount_desc"}
+    assert bad.status_code == 422

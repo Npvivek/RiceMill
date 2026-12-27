@@ -1,11 +1,11 @@
 """Four authenticated routes for deterministic dataset analysis."""
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.v2.ai.service import MAX_ATTEMPTS, AnalysisFailure, AnalysisService, PostgresAnalysisRepository
@@ -16,6 +16,18 @@ from app.v2.db import runtime_engine
 router = APIRouter()
 
 
+class FindingEvidenceResponse(BaseModel):
+    id: UUID
+    transaction_date: date
+    description: str
+    direction: str
+    amount: str
+    category: str
+    source_sheet: str
+    source_row: int
+    value_source: str = "literal"
+
+
 class FindingResponse(BaseModel):
     id: UUID
     type: str
@@ -24,6 +36,7 @@ class FindingResponse(BaseModel):
     explanation: str
     metric_refs: list[str]
     source_refs: list[str]
+    evidence: list[FindingEvidenceResponse] = Field(default_factory=list)
     limitations: str
     suggested_check: str | None
 

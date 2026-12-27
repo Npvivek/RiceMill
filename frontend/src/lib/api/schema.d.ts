@@ -413,8 +413,40 @@ export interface components {
             /** Sheet Name */
             sheet_name: string;
         };
+        /** FindingEvidenceResponse */
+        FindingEvidenceResponse: {
+            /** Amount */
+            amount: string;
+            /** Category */
+            category: string;
+            /** Description */
+            description: string;
+            /** Direction */
+            direction: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Source Row */
+            source_row: number;
+            /** Source Sheet */
+            source_sheet: string;
+            /**
+             * Transaction Date
+             * Format: date
+             */
+            transaction_date: string;
+            /**
+             * Value Source
+             * @default literal
+             */
+            value_source: string;
+        };
         /** FindingResponse */
         FindingResponse: {
+            /** Evidence */
+            evidence?: components["schemas"]["FindingEvidenceResponse"][];
             /** Explanation */
             explanation: string;
             /**
@@ -451,6 +483,11 @@ export interface components {
         };
         /** ImportDetailResponse */
         ImportDetailResponse: {
+            /**
+             * Available Sheets
+             * @default []
+             */
+            available_sheets: string[];
             /** Dataset Version Id */
             dataset_version_id: string | null;
             /**
@@ -458,6 +495,11 @@ export interface components {
              * @default []
              */
             excluded_summary: components["schemas"]["ExcludedSummaryItemResponse"][];
+            /**
+             * Filtered Total
+             * @default 0
+             */
+            filtered_total: number;
             import_record: components["schemas"]["ImportSummaryResponse"];
             /** Page */
             page: number;
@@ -1098,6 +1140,10 @@ export interface operations {
                 page?: number;
                 page_size?: number;
                 focus_transaction_id?: string | null;
+                q?: string | null;
+                direction?: ("income" | "expense") | null;
+                sheet?: string | null;
+                sort?: "date_desc" | "date_asc" | "amount_desc" | "amount_asc";
             };
             header?: never;
             path: {

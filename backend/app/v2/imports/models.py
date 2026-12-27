@@ -110,6 +110,9 @@ class ExcludedSummaryItem:
     count: int
 
 
+SortOrder = Literal["date_desc", "date_asc", "amount_desc", "amount_asc"]
+
+
 @dataclass(frozen=True)
 class ImportDetail:
     result: ImportResult
@@ -119,3 +122,5 @@ class ImportDetail:
     total: int
     dataset_version_id: UUID | None = None
     excluded_summary: tuple[ExcludedSummaryItem, ...] = ()
+    available_sheets: tuple[str, ...] = ()
+    filtered_total: int | None = None

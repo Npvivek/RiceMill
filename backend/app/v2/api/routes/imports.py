@@ -12,7 +12,8 @@ from app.v2.auth import AuthenticatedUser, bearer_scheme, get_current_user
 from app.v2.config import Settings, get_settings
 from app.v2.db import runtime_engine
 from app.v2.imports.models import (
-    ExcludedSummaryItem, ImportDetail, ImportFailure, ImportPage, ImportResult, TransactionRecord,
+    Direction, ExcludedSummaryItem, ImportDetail, ImportFailure, ImportPage, ImportResult,
+    SortOrder, TransactionRecord,
 )
 from app.v2.imports.parser import MAX_COMPRESSED_BYTES
 from app.v2.imports.service import ImportService, PostgresImportRepository, SupabaseStorageGateway
@@ -63,6 +64,8 @@ class ImportDetailResponse(BaseModel):
     dataset_version_id: UUID | None
     transactions: list[TransactionResponse]
     excluded_summary: list[ExcludedSummaryItemResponse] = []
+    available_sheets: list[str] = []
+    filtered_total: int = 0
     page: int
     page_size: int
     total: int
@@ -167,19 +170,26 @@ def get_import(
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=50, ge=1, le=100),
     focus_transaction_id: UUID | None = Query(default=None),
+    q: str | None = Query(default=None, max_length=120),
+    direction: Direction | None = Query(default=None),
+    sheet: str | None = Query(default=None, max_length=120),
+    sort: SortOrder = Query(default="date_desc"),
     user: AuthenticatedUser = Depends(get_current_user),
     service: ImportService = Depends(get_import_service),
 ) -> ImportDetailResponse | JSONResponse:
     try:
-        if focus_transaction_id is None:
+        if focus_transaction_id is None and q is None and direction is None and sheet is None and sort == "date_desc":
             result: ImportDetail = service.get_import(UUID(user.id), import_id, page, page_size)
         else:
-            result = service.get_import(UUID(user.id), import_id, page, page_size, focus_transaction_id)
+            result = service.get_import(UUID(user.id), import_id, page, page_size, focus_transaction_id,
+                                        q=q, direction=direction, sheet=sheet, sort=sort)
     except ImportFailure as error:
         return _failure(error)
     return ImportDetailResponse(
         import_record=_summary(result.result), transactions=[_transaction(item) for item in result.transactions],
         excluded_summary=_excluded_summary(result.excluded_summary),
+        available_sheets=list(result.available_sheets),
+        filtered_total=result.filtered_total if result.filtered_total is not None else result.total,
         page=result.page, page_size=result.page_size, total=result.total,
         dataset_version_id=result.dataset_version_id,
     )
