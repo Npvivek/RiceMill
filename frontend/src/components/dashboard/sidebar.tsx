@@ -12,7 +12,6 @@ import {
   Menu,
   ShieldCheck,
   Upload,
-  Warehouse,
   Wheat,
 } from "lucide-react";
 import { logoutAction } from "@/app/auth/actions";
@@ -32,7 +31,6 @@ function NavContent({
 }) {
   const pathname = usePathname();
   const reportsActive = pathname.startsWith("/dashboard/reports");
-  const workspacesActive = pathname.startsWith("/dashboard/workspaces");
   const importsActive = pathname.startsWith("/import");
   const navItem = (active: boolean) =>
     `group flex h-10 items-center rounded-lg text-sm transition-colors ${
@@ -88,19 +86,6 @@ function NavContent({
           <Clock3 className="h-4 w-4 shrink-0" />
           {!collapsed && <span>Saved browser reports</span>}
         </Link>
-        {process.env.NEXT_PUBLIC_V2_API_URL && (
-          <Link
-            href="/dashboard/workspaces"
-            onClick={onNavigate}
-            aria-current={workspacesActive ? "page" : undefined}
-            aria-label={collapsed ? "Workspaces" : undefined}
-            title={collapsed ? "Workspaces" : undefined}
-            className={navItem(workspacesActive)}
-          >
-            <Warehouse className="h-4 w-4 shrink-0" />
-            {!collapsed && <span>Workspaces</span>}
-          </Link>
-        )}
         <Link
           href="/"
           onClick={onNavigate}

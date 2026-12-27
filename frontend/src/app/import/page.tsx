@@ -1,20 +1,23 @@
 "use client";
 
-import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowLeft, FileSpreadsheet, LoaderCircle, Upload } from "lucide-react";
+import {
+  ChevronDown, FileSpreadsheet, LoaderCircle, MessageCircle, Search, Sparkles, Table2, Upload, X,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { InsightsPanel } from "./insights-panel";
 import { AiAssistant } from "./ai-assistant";
 import {
   getV2Import, listV2Imports, uploadV2Import,
-  type ImportDetail, type ImportPage,
+  type ImportDetail, type ImportPage, type LedgerFilters, type LedgerSort,
 } from "@/lib/api/client";
 
 type Phase = "idle" | "uploading" | "parsing" | "backend-cold" | "success" | "error";
+type Tab = "ledger" | "insights" | "chat";
 
 const MAX_FILE_BYTES = 10_485_760;
+const PAGE_SIZE = 50;
 
 const inrFormatter = new Intl.NumberFormat("en-IN", {
   minimumFractionDigits: 2,
@@ -86,6 +89,7 @@ function errorMessage(error: unknown): string {
 
 export default function ImportPage() {
   const [file, setFile] = useState<File | null>(null);
+  const [uploadOpen, setUploadOpen] = useState(false);
   const [phase, setPhase] = useState<Phase>("idle");
   const [progress, setProgress] = useState(0);
   const [uploadMessage, setUploadMessage] = useState("");
@@ -95,44 +99,138 @@ export default function ImportPage() {
   const [detail, setDetail] = useState<ImportDetail | null>(null);
   const [detailError, setDetailError] = useState("");
   const [detailLoading, setDetailLoading] = useState(false);
-  const [detailPage, setDetailPage] = useState(1);
+  const [tableLoading, setTableLoading] = useState(false);
+  const [activeTab, setActiveTab] = useState<Tab>("ledger");
+  const [insightsCount, setInsightsCount] = useState<number | null>(null);
+  const [highlightedTxId, setHighlightedTxId] = useState<string | null>(null);
+  const [pageInput, setPageInput] = useState("1");
+
+  const [searchInput, setSearchInput] = useState("");
+  const [filters, setFilters] = useState<LedgerFilters>({ sort: "date_desc" });
+
   const coldTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const autoSelectedRef = useRef(false);
 
   const loadList = useCallback(async (page = 1) => {
     setListLoading(true);
     setListError("");
     try {
-      setList(await listV2Imports(page));
+      const result = await listV2Imports(page);
+      setList(result);
+      return result;
     } catch (error) {
       setListError(errorMessage(error));
+      return null;
     } finally {
       setListLoading(false);
     }
   }, []);
 
-  useEffect(() => {
-    void loadList();
-    return () => {
-      if (coldTimer.current) clearTimeout(coldTimer.current);
-    };
-  }, [loadList]);
-
-  async function showDetail(importId: string, page = 1, focusTransactionId?: string) {
-    setDetailLoading(true);
+  const loadDetail = useCallback(async (
+    importId: string,
+    page = 1,
+    nextFilters?: LedgerFilters,
+    options?: { replaceAll?: boolean; focusTransactionId?: string },
+  ) => {
+    const replaceAll = options?.replaceAll ?? false;
+    if (replaceAll) {
+      setDetailLoading(true);
+      setInsightsCount(null);
+      setHighlightedTxId(null);
+    } else {
+      setTableLoading(true);
+    }
     setDetailError("");
     try {
-      const record = await getV2Import(importId, page, 50, focusTransactionId);
+      const record = await getV2Import(
+        importId,
+        page,
+        PAGE_SIZE,
+        options?.focusTransactionId,
+        nextFilters,
+      );
       setDetail(record);
-      setDetailPage(record.page);
-      if (focusTransactionId) {
-        window.setTimeout(() => document.getElementById(`transaction-${focusTransactionId}`)
-          ?.scrollIntoView({ behavior: "smooth", block: "center" }), 0);
+      setPageInput(String(record.page));
+      if (options?.focusTransactionId) {
+        const targetId = options.focusTransactionId;
+        setHighlightedTxId(targetId);
+        setActiveTab("ledger");
+        window.setTimeout(() => {
+          document.getElementById(`transaction-${targetId}`)
+            ?.scrollIntoView({ behavior: "smooth", block: "center" });
+        }, 60);
       }
     } catch (error) {
       setDetailError(errorMessage(error));
     } finally {
       setDetailLoading(false);
+      setTableLoading(false);
     }
+  }, []);
+
+  useEffect(() => {
+    void loadList().then((result) => {
+      if (!result || autoSelectedRef.current) return;
+      autoSelectedRef.current = true;
+      if (result.items.length === 0) {
+        setUploadOpen(true);
+        return;
+      }
+      const preferred = result.items.find((item) => item.status === "committed") ?? result.items[0];
+      void loadDetail(preferred.id, 1, { sort: "date_desc" }, { replaceAll: true });
+    });
+    return () => {
+      if (coldTimer.current) clearTimeout(coldTimer.current);
+    };
+  }, [loadList, loadDetail]);
+
+  const activeImportId = detail?.import_record.id;
+  useEffect(() => {
+    if (!activeImportId) return;
+    const handle = window.setTimeout(() => {
+      const trimmed = searchInput.trim();
+      setFilters((current) => {
+        if ((current.q ?? "") === trimmed) return current;
+        const updated: LedgerFilters = { ...current, q: trimmed || undefined };
+        setHighlightedTxId(null);
+        void loadDetail(activeImportId, 1, updated);
+        return updated;
+      });
+    }, 300);
+    return () => window.clearTimeout(handle);
+  }, [searchInput, activeImportId, loadDetail]);
+
+  const handleJumpToTransaction = useCallback(async (transactionId: string) => {
+    if (!activeImportId) return;
+    const resetFilters: LedgerFilters = { sort: "date_desc" };
+    setSearchInput("");
+    setFilters(resetFilters);
+    await loadDetail(activeImportId, 1, resetFilters, { focusTransactionId: transactionId });
+  }, [activeImportId, loadDetail]);
+
+  function selectImport(importId: string) {
+    const reset: LedgerFilters = { sort: "date_desc" };
+    setSearchInput("");
+    setFilters(reset);
+    setActiveTab("ledger");
+    void loadDetail(importId, 1, reset, { replaceAll: true });
+  }
+
+  function updateFilter(patch: Partial<LedgerFilters>) {
+    if (!activeImportId) return;
+    const updated: LedgerFilters = { ...filters, ...patch };
+    setFilters(updated);
+    setHighlightedTxId(null);
+    void loadDetail(activeImportId, 1, updated);
+  }
+
+  function clearFilters() {
+    if (!activeImportId) return;
+    const reset: LedgerFilters = { sort: "date_desc" };
+    setSearchInput("");
+    setFilters(reset);
+    setHighlightedTxId(null);
+    void loadDetail(activeImportId, 1, reset);
   }
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
@@ -158,14 +256,24 @@ export default function ImportPage() {
         () => setPhase("parsing"),
       );
       setPhase(result.status === "committed" ? "success" : "error");
-      setUploadMessage(result.status === "failed"
-        ? result.error_message || "This workbook previously failed to import. Correct the file before trying again."
-        : result.status !== "committed"
-          ? "This workbook is already being processed. Check its status below."
-          : duplicate
-            ? "This workbook was already imported. Showing the existing record."
-            : `Imported ${result.transaction_count} transactions from ${result.file_name}.`);
-      await Promise.all([loadList(), showDetail(result.id)]);
+      setUploadMessage(
+        result.status === "failed"
+          ? result.error_message || "This workbook previously failed to import. Correct the file before trying again."
+          : result.status !== "committed"
+            ? "This workbook is already being processed. Check its status below."
+            : duplicate
+              ? "This workbook was already imported. Showing the existing record."
+              : `Imported ${result.transaction_count} transactions from ${result.file_name}.`,
+      );
+      if (result.status === "committed") setUploadOpen(false);
+      const reset: LedgerFilters = { sort: "date_desc" };
+      setSearchInput("");
+      setFilters(reset);
+      setActiveTab("ledger");
+      await Promise.all([
+        loadList(),
+        loadDetail(result.id, 1, reset, { replaceAll: true }),
+      ]);
     } catch (error) {
       setPhase("error");
       setUploadMessage(errorMessage(error));
@@ -177,118 +285,478 @@ export default function ImportPage() {
   }
 
   const busy = phase === "uploading" || phase === "parsing" || phase === "backend-cold";
+  const hasActiveFilters = Boolean(filters.q || filters.direction || filters.sheet || (filters.sort && filters.sort !== "date_desc"));
+  const matchingTotal = detail ? (detail.filtered_total ?? detail.total) : 0;
+  const totalPages = Math.max(1, Math.ceil(matchingTotal / PAGE_SIZE));
+
+  function jumpToPage(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!detail) return;
+    const requested = Number.parseInt(pageInput, 10);
+    if (!Number.isFinite(requested)) return;
+    const clamped = Math.min(totalPages, Math.max(1, requested));
+    setHighlightedTxId(null);
+    void loadDetail(detail.import_record.id, clamped, filters);
+  }
 
   return (
-    <main className="min-h-screen bg-stone-50 px-4 py-8 text-stone-900 dark:bg-gray-950 dark:text-stone-100">
-      <div className="mx-auto max-w-5xl space-y-6">
-        <Link href="/dashboard/reports" className="inline-flex items-center gap-2 text-sm text-amber-800 hover:underline dark:text-amber-300">
-          <ArrowLeft className="h-4 w-4" /> Saved browser reports
-        </Link>
+    <div className="mx-auto max-w-6xl space-y-5 text-stone-900 dark:text-stone-100">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-3xl font-bold tracking-tight">Workbook imports</h1>
-          <p className="mt-2 text-sm text-stone-600 dark:text-stone-400">
-            Upload an Excel workbook, inspect its transactions, and explore AI insights.
+          <h1 className="text-2xl font-bold tracking-tight md:text-3xl">Workbook imports</h1>
+          <p className="mt-1 text-sm text-stone-600 dark:text-stone-400">
+            Auditable cash-flow ledger, rule-based checks, and evidence-backed Q&amp;A.
           </p>
         </div>
+        <Button
+          type="button"
+          variant={uploadOpen ? "outline" : "default"}
+          className="gap-2"
+          onClick={() => setUploadOpen((open) => !open)}
+        >
+          {uploadOpen ? <X className="h-4 w-4" /> : <Upload className="h-4 w-4" />}
+          {uploadOpen ? "Close upload" : "Upload workbook"}
+        </Button>
+      </div>
 
+      {uploadMessage && phase !== "idle" && (
+        <p role="status" aria-live="polite" className={`rounded-lg border px-3 py-2 text-sm ${
+          phase === "error"
+            ? "border-rose-200 bg-rose-50 text-rose-800 dark:border-rose-900 dark:bg-rose-950/30 dark:text-rose-300"
+            : "border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-300"
+        }`}>
+          {uploadMessage}
+        </p>
+      )}
+
+      {uploadOpen && (
         <Card>
-          <CardContent>
-            <form onSubmit={(event) => void submit(event)} className="space-y-4">
-              <label htmlFor="workbook" className="flex items-center gap-2 font-semibold">
-                <FileSpreadsheet className="h-5 w-5 text-amber-700" /> Excel workbook
+          <CardContent className="pt-5">
+            <form onSubmit={(event) => void submit(event)} className="space-y-3">
+              <label htmlFor="workbook" className="flex items-center gap-2 text-sm font-semibold">
+                <FileSpreadsheet className="h-4 w-4 text-amber-700 dark:text-amber-300" />
+                Select an .xlsx workbook (up to 10 MB)
               </label>
-              <input
-                id="workbook" type="file" accept=".xlsx" disabled={busy}
-                onChange={(event) => { setFile(event.target.files?.[0] ?? null); setPhase("idle"); setUploadMessage(""); }}
-                className="block w-full rounded-lg border border-stone-300 bg-white p-2 text-sm file:mr-3 file:rounded file:border-0 file:bg-amber-100 file:px-3 file:py-1 file:text-amber-950 dark:border-stone-700 dark:bg-gray-900"
-              />
-              <Button type="submit" disabled={busy || !file} className="gap-2">
-                {busy ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
-                {busy ? "Processing…" : "Import workbook"}
-              </Button>
-              <div role="status" aria-live="polite" className="min-h-5 text-sm">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+                <input
+                  id="workbook"
+                  type="file"
+                  accept=".xlsx"
+                  disabled={busy}
+                  onChange={(event) => {
+                    setFile(event.target.files?.[0] ?? null);
+                    setPhase("idle");
+                    setUploadMessage("");
+                  }}
+                  className="block min-w-0 flex-1 rounded-lg border border-stone-300 bg-white p-2 text-sm file:mr-3 file:rounded file:border-0 file:bg-amber-100 file:px-3 file:py-1 file:text-amber-950 dark:border-stone-700 dark:bg-gray-900"
+                />
+                <Button type="submit" disabled={busy || !file} className="gap-2">
+                  {busy ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
+                  {busy ? "Processing…" : "Import workbook"}
+                </Button>
+              </div>
+              <div role="status" aria-live="polite" className="text-xs text-stone-600 dark:text-stone-400">
                 {phase === "uploading" && `Uploading… ${progress}%`}
                 {phase === "parsing" && "Upload complete. Parsing and saving transactions…"}
-                {phase === "backend-cold" && "The server is taking longer than usual. Your import is still processing…"}
-                {phase === "success" && <span className="text-emerald-700 dark:text-emerald-400">{uploadMessage}</span>}
-                {phase === "error" && <span className="text-rose-700 dark:text-rose-400">{uploadMessage}</span>}
+                {phase === "backend-cold" && "The server is waking up. Your import is still processing…"}
               </div>
             </form>
           </CardContent>
         </Card>
+      )}
 
+      {listLoading && !list ? (
+        <p role="status" className="flex items-center gap-2 text-sm text-stone-600 dark:text-stone-400">
+          <LoaderCircle className="h-4 w-4 animate-spin" /> Loading workbooks…
+        </p>
+      ) : listError ? (
         <Card>
-          <CardContent className="space-y-4">
-            <h2 className="text-xl font-semibold">Past imports</h2>
-            {listLoading ? <p role="status" className="flex items-center gap-2 text-sm"><LoaderCircle className="h-4 w-4 animate-spin" /> Loading imports…</p>
-              : listError ? <div className="space-y-2"><p role="alert" className="text-sm text-rose-700">{listError}</p><Button type="button" variant="outline" onClick={() => void loadList(list?.page ?? 1)}>Retry</Button></div>
-                : !list?.items.length ? <p className="text-sm text-stone-600 dark:text-stone-400">No workbooks imported yet.</p>
-                  : <ul className="divide-y divide-stone-200 dark:divide-stone-800">
-                    {list.items.map((item) => <li key={item.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
-                      <div><p className="font-medium">{item.file_name}</p><p className="text-xs text-stone-600 dark:text-stone-400">{item.status} · {item.transaction_count} transactions · {new Date(item.created_at).toLocaleString()}</p></div>
-                      <Button type="button" variant="outline" onClick={() => void showDetail(item.id)}>View</Button>
-                    </li>)}
-                  </ul>}
-            {list && list.total > list.page_size && <div className="flex items-center gap-3 text-sm">
-              <Button type="button" variant="outline" disabled={list.page <= 1 || listLoading} onClick={() => void loadList(list.page - 1)}>Previous</Button>
-              <span>Page {list.page}</span>
-              <Button type="button" variant="outline" disabled={list.page * list.page_size >= list.total || listLoading} onClick={() => void loadList(list.page + 1)}>Next</Button>
-            </div>}
+          <CardContent className="flex flex-wrap items-center justify-between gap-3 pt-5">
+            <p role="alert" className="text-sm text-rose-700 dark:text-rose-400">{listError}</p>
+            <Button type="button" variant="outline" onClick={() => void loadList(list?.page ?? 1)}>Retry</Button>
           </CardContent>
         </Card>
+      ) : list && list.items.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2" aria-label="Past imports">
+          {list.items.map((item) => {
+            const active = detail?.import_record.id === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => selectImport(item.id)}
+                className={`flex max-w-full items-center gap-2 rounded-lg border px-3 py-2 text-left text-xs transition-colors ${
+                  active
+                    ? "border-amber-400 bg-amber-50 text-amber-950 shadow-sm dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-100"
+                    : "border-stone-200 bg-white text-stone-700 hover:border-amber-300 dark:border-stone-800 dark:bg-gray-900 dark:text-stone-300"
+                }`}
+              >
+                <FileSpreadsheet className="h-3.5 w-3.5 shrink-0 text-amber-700 dark:text-amber-300" />
+                <span className="max-w-[200px] truncate font-medium">{item.file_name}</span>
+                <span className="whitespace-nowrap text-stone-500 dark:text-stone-400">
+                  {item.transaction_count.toLocaleString("en-IN")} rows
+                </span>
+                {active && (
+                  <span className="rounded bg-amber-200/80 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-950 dark:bg-amber-800/70 dark:text-amber-100">
+                    Active
+                  </span>
+                )}
+              </button>
+            );
+          })}
+          {list.total > list.page_size && (
+            <div className="flex items-center gap-1.5 text-xs">
+              <Button type="button" variant="outline" size="sm" disabled={list.page <= 1 || listLoading} onClick={() => void loadList(list.page - 1)}>Prev</Button>
+              <span className="text-stone-500">p.{list.page}</span>
+              <Button type="button" variant="outline" size="sm" disabled={list.page * list.page_size >= list.total || listLoading} onClick={() => void loadList(list.page + 1)}>Next</Button>
+            </div>
+          )}
+        </div>
+      )}
 
-        {(detail || detailError || detailLoading) && <Card>
-          <CardContent className="space-y-4">
-            <h2 className="text-xl font-semibold">Import details</h2>
-            {detailLoading ? <p role="status">Loading transactions…</p> : detailError ? <p role="alert" className="text-rose-700">{detailError}</p> : detail && <>
-              <p className="text-sm">{detail.import_record.file_name} · {detail.import_record.status} · {detail.total} transactions</p>
-              {detail.import_record.error_message && <p role="alert" className="text-sm text-rose-700">{detail.import_record.error_message}</p>}
-              {detail.import_record.status === "committed" && detail.import_record.source_row_count > detail.import_record.transaction_count &&
-                <div className="space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
-                  <p>
-                    {detail.import_record.source_row_count - detail.import_record.transaction_count} source rows were excluded from totals. These may include headers, totals, notes, reference sheets, or invalid entries.
-                  </p>
-                  {(detail.excluded_summary?.length ?? 0) > 0 && <details className="pt-1">
-                    <summary className="cursor-pointer font-medium hover:underline">View excluded rows breakdown</summary>
-                    <div className="mt-2 overflow-x-auto">
-                      <table className="w-full min-w-[420px] text-left text-xs">
-                        <thead><tr className="border-b border-amber-300 dark:border-amber-800"><th className="py-1 pr-3">Sheet</th><th className="py-1 pr-3">Reason</th><th className="py-1 text-right">Rows</th></tr></thead>
-                        <tbody>{detail.excluded_summary!.map((item) => <tr key={`${item.sheet_name}:${item.reason}`} className="border-b border-amber-200/70 dark:border-amber-900/60">
-                          <td className="py-1 pr-3 font-medium">{item.sheet_name}</td>
-                          <td className="py-1 pr-3">{exclusionLabel(item.reason)}</td>
-                          <td className="py-1 text-right tabular-nums">{item.count}</td>
-                        </tr>)}</tbody>
-                      </table>
-                    </div>
-                  </details>}
-                </div>}
-              <div className="grid gap-3 sm:grid-cols-3">
-                <p className="rounded-lg bg-emerald-50 p-3 text-sm dark:bg-emerald-950/30">Income <strong className="block text-lg tabular-nums">{money(detail.import_record.income_total)}</strong></p>
-                <p className="rounded-lg bg-rose-50 p-3 text-sm dark:bg-rose-950/30">Expense <strong className="block text-lg tabular-nums">{money(detail.import_record.expense_total)}</strong></p>
-                <p className="rounded-lg bg-stone-100 p-3 text-sm dark:bg-stone-900">Net cash flow <strong className="block text-lg tabular-nums">{netCashFlow(detail.import_record.income_total, detail.import_record.expense_total)}</strong></p>
-              </div>
-              {detail.dataset_version_id && detail.import_record.status === "committed" &&
-                <><InsightsPanel key={`insights:${detail.dataset_version_id}`} versionId={detail.dataset_version_id}
-                  onEvidenceClick={(id) => showDetail(detail.import_record.id, 1, id)} />
-                  <AiAssistant key={`ai:${detail.dataset_version_id}`} versionId={detail.dataset_version_id}
-                    onEvidenceClick={(id) => showDetail(detail.import_record.id, 1, id)} /></>}
-              {detail.transactions.length > 0 && <div className="overflow-x-auto"><table className="w-full min-w-[600px] text-left text-sm">
-                <thead><tr className="border-b border-stone-300 dark:border-stone-700"><th className="py-2">Date</th><th>Description</th><th>Direction</th><th>Amount</th><th>Source</th></tr></thead>
-                <tbody>{detail.transactions.map((row) => <tr key={row.id} id={`transaction-${row.id}`} className="scroll-mt-20 border-b border-stone-200 dark:border-stone-800 target:bg-amber-100">
-                  <td className="py-2 whitespace-nowrap">{row.transaction_date}</td><td>{row.description}</td><td className="capitalize">{row.direction}</td>
-                  <td className="whitespace-nowrap tabular-nums">{money(row.amount)}{row.value_source && row.value_source !== "literal" && <span className="ml-2 rounded bg-stone-200 px-1.5 py-0.5 text-[10px] font-medium text-stone-700 dark:bg-stone-800 dark:text-stone-300" title={row.value_source === "formula_evaluated" ? "Evaluated from literal Excel arithmetic formula" : "Read from Excel saved formula result"}>{row.value_source === "formula_evaluated" ? "Formula" : "Cached"}</span>}</td>
-                  <td className="whitespace-nowrap">{row.source_sheet}:{row.source_row}</td>
-                </tr>)}</tbody>
-              </table></div>}
-              {detail.total > detail.page_size && <div className="flex items-center gap-3 text-sm">
-                <Button type="button" variant="outline" disabled={detailPage <= 1} onClick={() => void showDetail(detail.import_record.id, detailPage - 1)}>Previous</Button>
-                <span>Page {detailPage}</span>
-                <Button type="button" variant="outline" disabled={detailPage * detail.page_size >= detail.total} onClick={() => void showDetail(detail.import_record.id, detailPage + 1)}>Next</Button>
-              </div>}
-            </>}
+      {!listLoading && list && list.items.length === 0 && (
+        <Card>
+          <CardContent className="py-10 text-center text-sm text-stone-600 dark:text-stone-400">
+            No workbooks imported yet. Upload an `.xlsx` file above to get started.
           </CardContent>
-        </Card>}
-      </div>
-    </main>
+        </Card>
+      )}
+
+      {detailLoading && (
+        <Card>
+          <CardContent className="flex items-center gap-2 py-8 text-sm text-stone-600 dark:text-stone-400">
+            <LoaderCircle className="h-4 w-4 animate-spin" /> Loading workbook details…
+          </CardContent>
+        </Card>
+      )}
+
+      {detailError && !detail && (
+        <p role="alert" className="text-sm text-rose-700 dark:text-rose-400">{detailError}</p>
+      )}
+
+      {detail && !detailLoading && (
+        <div className="space-y-4">
+          <div className="grid gap-3 sm:grid-cols-3">
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50/80 p-4 dark:border-emerald-900/70 dark:bg-emerald-950/30">
+              <p className="text-xs font-medium uppercase tracking-wide text-emerald-800 dark:text-emerald-300">Income</p>
+              <p className="mt-1 text-xl font-bold tabular-nums text-emerald-950 dark:text-emerald-100">
+                {money(detail.import_record.income_total)}
+              </p>
+            </div>
+            <div className="rounded-xl border border-rose-200 bg-rose-50/80 p-4 dark:border-rose-900/70 dark:bg-rose-950/30">
+              <p className="text-xs font-medium uppercase tracking-wide text-rose-800 dark:text-rose-300">Expense</p>
+              <p className="mt-1 text-xl font-bold tabular-nums text-rose-950 dark:text-rose-100">
+                {money(detail.import_record.expense_total)}
+              </p>
+            </div>
+            <div className="rounded-xl border border-stone-200 bg-white p-4 dark:border-stone-800 dark:bg-gray-900">
+              <p className="text-xs font-medium uppercase tracking-wide text-stone-500 dark:text-stone-400">Net cash flow</p>
+              <p className="mt-1 text-xl font-bold tabular-nums">
+                {netCashFlow(detail.import_record.income_total, detail.import_record.expense_total)}
+              </p>
+              <p className="mt-0.5 text-[11px] text-stone-500 dark:text-stone-400">
+                {detail.import_record.transaction_count.toLocaleString("en-IN")} committed rows · cash flow is not profit
+              </p>
+            </div>
+          </div>
+
+          {detail.import_record.error_message && (
+            <p role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700 dark:border-rose-900 dark:bg-rose-950/30 dark:text-rose-300">
+              {detail.import_record.error_message}
+            </p>
+          )}
+
+          {detail.import_record.status === "committed" && detail.import_record.source_row_count > detail.import_record.transaction_count && (
+            <details className="group/excl rounded-xl border border-amber-200 bg-amber-50/80 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
+              <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-4 py-2.5 font-medium">
+                <span>
+                  {(detail.import_record.source_row_count - detail.import_record.transaction_count).toLocaleString("en-IN")} source rows excluded from totals — view breakdown
+                </span>
+                <ChevronDown className="h-4 w-4 shrink-0 transition-transform group-open/excl:rotate-180" />
+              </summary>
+              {(detail.excluded_summary?.length ?? 0) > 0 && (
+                <div className="overflow-x-auto border-t border-amber-200/80 px-4 py-2 dark:border-amber-900/70">
+                  <table className="w-full min-w-[420px] text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-amber-300/70 dark:border-amber-800">
+                        <th className="py-1.5 pr-3 font-medium">Sheet</th>
+                        <th className="py-1.5 pr-3 font-medium">Reason</th>
+                        <th className="py-1.5 text-right font-medium">Rows</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {detail.excluded_summary!.map((item) => (
+                        <tr key={`${item.sheet_name}:${item.reason}`} className="border-b border-amber-200/50 last:border-b-0 dark:border-amber-900/50">
+                          <td className="py-1.5 pr-3 font-medium">{item.sheet_name}</td>
+                          <td className="py-1.5 pr-3">{exclusionLabel(item.reason)}</td>
+                          <td className="py-1.5 text-right tabular-nums">{item.count.toLocaleString("en-IN")}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </details>
+          )}
+
+          {detail.import_record.status === "committed" && (
+            <div className="space-y-4">
+              <div role="tablist" aria-label="Workbook views" className="flex flex-wrap gap-2 border-b border-stone-200 pb-2 dark:border-stone-800">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === "ledger"}
+                  onClick={() => setActiveTab("ledger")}
+                  className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-sm font-medium transition-colors ${
+                    activeTab === "ledger"
+                      ? "bg-amber-100 text-amber-950 dark:bg-amber-900/40 dark:text-amber-200"
+                      : "text-stone-600 hover:bg-stone-100 dark:text-stone-400 dark:hover:bg-stone-900"
+                  }`}
+                >
+                  <Table2 className="h-4 w-4" />
+                  Ledger
+                  <span className="rounded-full bg-white/80 px-2 py-0.5 text-xs tabular-nums text-stone-700 dark:bg-gray-900 dark:text-stone-300">
+                    {detail.import_record.transaction_count.toLocaleString("en-IN")}
+                  </span>
+                </button>
+                {detail.dataset_version_id && (
+                  <>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={activeTab === "insights"}
+                      onClick={() => setActiveTab("insights")}
+                      className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-sm font-medium transition-colors ${
+                        activeTab === "insights"
+                          ? "bg-amber-100 text-amber-950 dark:bg-amber-900/40 dark:text-amber-200"
+                          : "text-stone-600 hover:bg-stone-100 dark:text-stone-400 dark:hover:bg-stone-900"
+                      }`}
+                    >
+                      <Sparkles className="h-4 w-4" />
+                      Insights
+                      {insightsCount !== null && (
+                        <span className="rounded-full bg-white/80 px-2 py-0.5 text-xs tabular-nums text-stone-700 dark:bg-gray-900 dark:text-stone-300">
+                          {insightsCount}
+                        </span>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={activeTab === "chat"}
+                      onClick={() => setActiveTab("chat")}
+                      className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-sm font-medium transition-colors ${
+                        activeTab === "chat"
+                          ? "bg-amber-100 text-amber-950 dark:bg-amber-900/40 dark:text-amber-200"
+                          : "text-stone-600 hover:bg-stone-100 dark:text-stone-400 dark:hover:bg-stone-900"
+                      }`}
+                    >
+                      <MessageCircle className="h-4 w-4" />
+                      Ask AI
+                    </button>
+                  </>
+                )}
+              </div>
+
+              <div className={activeTab === "ledger" ? "space-y-3" : "hidden"} role="tabpanel" aria-label="Ledger">
+                <div className="flex flex-wrap items-center gap-2 rounded-xl border border-stone-200 bg-white p-3 dark:border-stone-800 dark:bg-gray-900">
+                  <div className="relative min-w-[200px] flex-1">
+                    <Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-stone-400" />
+                    <input
+                      type="search"
+                      value={searchInput}
+                      onChange={(event) => setSearchInput(event.target.value)}
+                      placeholder="Search descriptions (e.g. bran, diesel)…"
+                      aria-label="Search transaction descriptions"
+                      className="w-full rounded-lg border border-stone-300 bg-white py-2 pl-8 pr-3 text-sm dark:border-stone-700 dark:bg-gray-950"
+                    />
+                  </div>
+                  <select
+                    aria-label="Filter by sheet"
+                    value={filters.sheet ?? ""}
+                    onChange={(event) => updateFilter({ sheet: event.target.value || undefined })}
+                    className="rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm dark:border-stone-700 dark:bg-gray-950"
+                  >
+                    <option value="">All sheets</option>
+                    {(detail.available_sheets ?? []).map((sheet) => (
+                      <option key={sheet} value={sheet}>{sheet}</option>
+                    ))}
+                  </select>
+                  <select
+                    aria-label="Filter by direction"
+                    value={filters.direction ?? ""}
+                    onChange={(event) => updateFilter({ direction: (event.target.value || undefined) as LedgerFilters["direction"] })}
+                    className="rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm dark:border-stone-700 dark:bg-gray-950"
+                  >
+                    <option value="">All types</option>
+                    <option value="income">Income</option>
+                    <option value="expense">Expense</option>
+                  </select>
+                  <select
+                    aria-label="Sort transactions"
+                    value={filters.sort ?? "date_desc"}
+                    onChange={(event) => updateFilter({ sort: event.target.value as LedgerSort })}
+                    className="rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm dark:border-stone-700 dark:bg-gray-950"
+                  >
+                    <option value="date_desc">Newest first</option>
+                    <option value="date_asc">Oldest first</option>
+                    <option value="amount_desc">Highest amount</option>
+                    <option value="amount_asc">Lowest amount</option>
+                  </select>
+                  {hasActiveFilters && (
+                    <Button type="button" variant="ghost" size="sm" onClick={clearFilters}>
+                      Clear
+                    </Button>
+                  )}
+                </div>
+
+                {detailError && (
+                  <p role="alert" className="text-sm text-rose-700 dark:text-rose-400">{detailError}</p>
+                )}
+
+                <div className="relative overflow-hidden rounded-xl border border-stone-200 bg-white dark:border-stone-800 dark:bg-gray-900">
+                  {tableLoading && (
+                    <div className="absolute inset-0 z-10 flex items-center justify-center bg-white/70 backdrop-blur-[1px] dark:bg-gray-900/70">
+                      <span className="inline-flex items-center gap-2 rounded-lg bg-white px-3 py-1.5 text-sm shadow dark:bg-gray-800">
+                        <LoaderCircle className="h-4 w-4 animate-spin" /> Updating ledger…
+                      </span>
+                    </div>
+                  )}
+                  <div className="overflow-x-auto">
+                    <table className="w-full min-w-[680px] text-left text-sm">
+                      <thead className="sticky top-0 border-b border-stone-200 bg-stone-50 text-xs uppercase tracking-wide text-stone-600 dark:border-stone-800 dark:bg-stone-900 dark:text-stone-400">
+                        <tr>
+                          <th className="px-3 py-2.5 font-medium">Date</th>
+                          <th className="px-3 py-2.5 font-medium">Description</th>
+                          <th className="px-3 py-2.5 font-medium">Direction</th>
+                          <th className="px-3 py-2.5 text-right font-medium">Amount</th>
+                          <th className="px-3 py-2.5 font-medium">Source</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-stone-100 dark:divide-stone-800">
+                        {detail.transactions.length === 0 ? (
+                          <tr>
+                            <td colSpan={5} className="px-3 py-8 text-center text-sm text-stone-500 dark:text-stone-400">
+                              No transactions match the current filters.
+                            </td>
+                          </tr>
+                        ) : detail.transactions.map((row) => {
+                          const isHighlighted = highlightedTxId === row.id;
+                          return (
+                            <tr
+                              key={row.id}
+                              id={`transaction-${row.id}`}
+                              className={`scroll-mt-24 transition-colors ${
+                                isHighlighted
+                                  ? "bg-amber-100/90 ring-2 ring-inset ring-amber-400 dark:bg-amber-900/40 dark:ring-amber-600"
+                                  : "hover:bg-stone-50 dark:hover:bg-stone-900/50"
+                              }`}
+                            >
+                              <td className="whitespace-nowrap px-3 py-2.5 tabular-nums">{row.transaction_date}</td>
+                              <td className="px-3 py-2.5">{row.description}</td>
+                              <td className="whitespace-nowrap px-3 py-2.5 capitalize">
+                                <span className={`inline-block rounded-full px-2 py-0.5 text-xs font-medium ${
+                                  row.direction === "income"
+                                    ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
+                                    : "bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300"
+                                }`}>
+                                  {row.direction}
+                                </span>
+                              </td>
+                              <td className="whitespace-nowrap px-3 py-2.5 text-right font-medium tabular-nums">
+                                {money(row.amount)}
+                                {row.value_source && row.value_source !== "literal" && (
+                                  <span
+                                    className="ml-2 rounded bg-stone-200 px-1.5 py-0.5 text-[10px] font-medium text-stone-700 dark:bg-stone-800 dark:text-stone-300"
+                                    title={row.value_source === "formula_evaluated"
+                                      ? "Evaluated from literal Excel arithmetic formula"
+                                      : "Read from Excel saved formula result"}
+                                  >
+                                    {row.value_source === "formula_evaluated" ? "Formula" : "Cached"}
+                                  </span>
+                                )}
+                              </td>
+                              <td className="whitespace-nowrap px-3 py-2.5 text-xs text-stone-500 dark:text-stone-400">
+                                {row.source_sheet}:{row.source_row}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
+                  <p className="text-xs text-stone-600 dark:text-stone-400">
+                    Showing <strong className="tabular-nums">{matchingTotal.toLocaleString("en-IN")}</strong> matching {matchingTotal === 1 ? "entry" : "entries"} · Page <strong className="tabular-nums">{detail.page}</strong> of <strong className="tabular-nums">{totalPages}</strong>
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={detail.page <= 1 || tableLoading}
+                      onClick={() => {
+                        setHighlightedTxId(null);
+                        void loadDetail(detail.import_record.id, detail.page - 1, filters);
+                      }}
+                    >
+                      Previous
+                    </Button>
+                    <form onSubmit={jumpToPage} className="flex items-center gap-1.5">
+                      <label htmlFor="ledger-page-jump" className="sr-only">Jump to page</label>
+                      <input
+                        id="ledger-page-jump"
+                        type="number"
+                        min={1}
+                        max={totalPages}
+                        value={pageInput}
+                        onChange={(event) => setPageInput(event.target.value)}
+                        className="w-16 rounded-md border border-stone-300 bg-white px-2 py-1 text-center text-xs tabular-nums dark:border-stone-700 dark:bg-gray-900"
+                      />
+                      <Button type="submit" variant="outline" size="sm" disabled={tableLoading}>Go</Button>
+                    </form>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={detail.page >= totalPages || tableLoading}
+                      onClick={() => {
+                        setHighlightedTxId(null);
+                        void loadDetail(detail.import_record.id, detail.page + 1, filters);
+                      }}
+                    >
+                      Next
+                    </Button>
+                  </div>
+                </div>
+              </div>
+
+              {detail.dataset_version_id && (
+                <>
+                  <div className={activeTab === "insights" ? "block" : "hidden"} role="tabpanel" aria-label="Insights">
+                    <InsightsPanel
+                      key={`insights:${detail.dataset_version_id}`}
+                      versionId={detail.dataset_version_id}
+                      formatMoney={money}
+                      onEvidenceClick={handleJumpToTransaction}
+                      onFindingsCountChange={setInsightsCount}
+                    />
+                  </div>
+                  <div className={activeTab === "chat" ? "block" : "hidden"} role="tabpanel" aria-label="Ask AI">
+                    <AiAssistant
+                      key={`chat:${detail.dataset_version_id}`}
+                      versionId={detail.dataset_version_id}
+                      onEvidenceClick={handleJumpToTransaction}
+                    />
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
   );
 }
