@@ -12,6 +12,7 @@
 - [x] Run Ruff, mypy, pytest, OpenAPI/TypeScript drift check, frontend lint, and build. Fix all failures and inspect the final diff for secrets or unauthorized writes.
 - [x] Update documentation index and deployment handoff with migration/env steps and unverified hosted gates. Commit on the branch, push, and prepare a reviewable PR without merging or deploying. Stop for the owner's manual end-to-end UI test.
 - [x] Allow malformed transaction rows to be excluded with source coordinates and reasons while valid rows commit; retry an earlier failed same-hash import in place for its uploader. Direct dashboard entry to `/import` and keep earlier browser reports readable.
+- [x] Skip a malformed sheet after recording one excluded source row with its mapping error; continue importing valid sheets. Reject workbooks with no valid transactions.
 - [ ] Run the new chat backend with restricted database and model configuration, then complete the owner's manual end-to-end UI test before merging.
 
 ## Deployment handoff

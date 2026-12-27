@@ -343,7 +343,14 @@ def parse_workbook(content: bytes) -> ParsedWorkbook:
                 rows.append((number, values, formulas))
             if not rows:
                 continue
-            parsed, skipped = _parse_sheet(sheet.title, rows)
+            try:
+                parsed, skipped = _parse_sheet(sheet.title, rows)
+            except ParseError as error:
+                header_index = _header_index([(number, values) for number, values, _ in rows])
+                number, values, _ = rows[header_index if header_index is not None else 0]
+                excluded.append(ExcludedRow(sheet.title, number, _raw_cells(values),
+                                            f"{error.code}: {error.message}"))
+                continue
             included.extend(parsed)
             excluded.extend(skipped)
         if not included:

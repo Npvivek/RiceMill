@@ -134,3 +134,10 @@ Reason: One malformed entry should not block the other usable transactions, and 
 Alternatives considered:
 - Reject the entire workbook for any bad row: rejected because one malformed entry prevented otherwise valid imports.
 - Guess missing values or use formula caches: rejected because this could introduce false transactions into the canonical ledger.
+
+## 2026-09-25 — Skip malformed sheets when other sheets have valid transactions
+Decision: Supersede the sheet-level part of the prior strict import decision. On a sheet-level `ParseError`, retain one excluded source-row marker with the reason and continue; reject the workbook if no valid transactions remain.
+Reason: A malformed header or mapping on one sheet should not block usable transactions on another. The marker preserves the sheet, representative raw row, and error, while the original workbook remains the full source for review.
+Alternatives considered:
+- Reject the workbook for any malformed sheet: rejected because it blocks otherwise usable sheets.
+- Guess a mapping for the malformed sheet: rejected because it risks false ledger entries.

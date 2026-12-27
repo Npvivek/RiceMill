@@ -22,6 +22,20 @@ def workbook_bytes(sheet_name: str, rows: list[list[object]]) -> bytes:
     return output.getvalue()
 
 
+def multi_sheet_workbook_bytes(sheets: list[tuple[str, list[list[object]]]]) -> bytes:
+    workbook = Workbook()
+    for index, (name, rows) in enumerate(sheets):
+        sheet = workbook.active if index == 0 else workbook.create_sheet()
+        assert sheet is not None
+        sheet.title = name
+        for row in rows:
+            sheet.append(row)
+    output = BytesIO()
+    workbook.save(output)
+    workbook.close()
+    return output.getvalue()
+
+
 def test_refund_reverses_expense_direction_without_float_money() -> None:
     data = workbook_bytes("Expenses", [
         ["Date", "Description", "Amount"],
@@ -134,11 +148,44 @@ def test_overlapping_workbooks_are_independent_parser_inputs() -> None:
     assert len(parse_workbook(second).rows) == 2
 
 
-def test_ambiguous_amount_headers_reject_workbook() -> None:
+@pytest.mark.parametrize(("bad_rows", "expected_reason", "expected_number", "expected_column", "expected_cell"), [
+    ([
+        ["Paddy register"],
+        ["Date", "Description", "Amount", "Amt"],
+        ["01/09/2026", "Paddy", "10.00", "10.00"],
+    ], "ambiguous_columns", 2, "C", "Amount"),
+    ([
+        ["Paddy register"],
+        ["01/09/2026", "Paddy", "10.00"],
+    ], "missing_header", 1, "A", "Paddy register"),
+])
+def test_malformed_sheet_is_excluded_once_and_valid_sheet_still_imports(
+    bad_rows: list[list[object]], expected_reason: str, expected_number: int,
+    expected_column: str, expected_cell: str,
+) -> None:
+    data = multi_sheet_workbook_bytes([
+        ("raja paddy", bad_rows),
+        ("Expenses", [
+            ["Date", "Description", "Amount"],
+            ["02/09/2026", "Diesel", "25.00"],
+        ]),
+    ])
+    parsed = parse_workbook(data)
+    assert [(row.sheet_name, row.row_number, str(row.amount)) for row in parsed.rows] == [
+        ("Expenses", 2, "25.00"),
+    ]
+    skipped_sheet = [row for row in parsed.excluded_rows if row.sheet_name == "raja paddy"]
+    assert len(skipped_sheet) == 1
+    assert skipped_sheet[0].row_number == expected_number
+    assert skipped_sheet[0].raw_cells[expected_column] == expected_cell
+    assert skipped_sheet[0].reason.startswith(f"{expected_reason}: raja paddy:")
+
+
+def test_only_ambiguous_sheet_rejects_empty_workbook() -> None:
     data = workbook_bytes("Income", [
         ["Date", "Description", "Amount", "Value"],
         ["01/09/2026", "Rice sale", "10.00", "10.00"],
     ])
     with pytest.raises(ParseError) as error:
         parse_workbook(data)
-    assert error.value.code == "ambiguous_columns"
+    assert error.value.code == "no_transactions"
