@@ -35,3 +35,14 @@ def test_rejects_unsupported_model_output(answer: str) -> None:
 def test_never_accepts_floats_as_citable_values() -> None:
     with pytest.raises(CitationError):
         validate_citations('<cite ref="T1.amount">120.0</cite>', {"T1": {"amount": 120.0}})
+
+
+def test_bare_ampersand_in_prose_and_description_still_validates() -> None:
+    source = str(uuid4())
+    evidence = {"T1": {"items": [{"id": source, "description": "Repairs & maintenance"}]}}
+    segments = validate_citations(
+        'Check P&L note on <cite ref="T1.items.0.description">Repairs & maintenance</cite>.',
+        evidence,
+    )
+    assert [part.text for part in segments if part.ref] == ["Repairs & maintenance"]
+    assert [part.source_ref for part in segments if part.ref] == [source]
