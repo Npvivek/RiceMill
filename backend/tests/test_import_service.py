@@ -81,8 +81,9 @@ def valid_bytes() -> bytes:
 def test_same_hash_returns_existing_without_second_upload_or_commit() -> None:
     repository, storage = MemoryRepository(), MemoryStorage()
     service = ImportService(repository, storage)
-    first, duplicate_first = service.create_import(USER, "token", "book.xlsx", valid_bytes())
-    second, duplicate_second = service.create_import(USER, "token", "book.xlsx", valid_bytes())
+    content = valid_bytes()
+    first, duplicate_first = service.create_import(USER, "token", "book.xlsx", content)
+    second, duplicate_second = service.create_import(USER, "token", "book.xlsx", content)
     assert (duplicate_first, duplicate_second) == (False, True)
     assert first.id == second.id
     assert len(repository.records) == storage.calls == repository.commit_calls == 1
