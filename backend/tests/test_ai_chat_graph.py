@@ -101,3 +101,15 @@ def test_checkpointer_rejects_privileged_database_role() -> None:
     with pytest.raises(ValueError):
         with scoped_chat_checkpointer("postgresql+psycopg://postgres@localhost/postgres", uuid4()):
             pytest.fail("Privileged role must not open a checkpoint connection")
+
+
+def test_bounded_result_truncates_without_mutating_dict_during_iteration() -> None:
+    from app.v2.ai.chat_graph import _bounded_result
+
+    payload = {
+        "candidates": [{"description": "x" * 200, "amount": "10.00"} for _ in range(40)],
+        "limitation": "bounded",
+    }
+    bounded = _bounded_result(payload)
+    assert bounded["prompt_truncated"] is True
+    assert len(bounded["candidates"]) < 40

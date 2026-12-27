@@ -88,3 +88,14 @@ def test_each_tool_rechecks_authorized_committed_version():
         with pytest.raises(PermissionError):
             call()
     assert reader.calls == len(calls)
+
+
+def test_wide_date_span_with_year_typo_does_not_crash_cash_flow_summary():
+    typo_row = LedgerRow(uuid4(), uuid4(), date(2002, 6, 11), "old typo", "income",
+                         Decimal("10.00"), "Other", "Revenue", 2)
+    recent_row = LedgerRow(uuid4(), uuid4(), date(2026, 12, 2), "recent", "income",
+                           Decimal("20.00"), "Other", "Revenue", 3)
+    tools = AnalysisTools(SeededReader([typo_row, recent_row]), USER)
+    result = tools.summarize_cash_flow(VERSION, (date(2002, 6, 11), date(2026, 12, 2)))
+    assert result["income"] == "30.00"
+    assert result["transaction_count"] == 2
