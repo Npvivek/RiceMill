@@ -41,21 +41,47 @@ def test_tool_unsupported_404_uses_fallback_and_401_gives_safe_message() -> None
             model.complete([], [], "auto")
 
 
-def test_400_parallel_tool_calls_retries_once_without_flag() -> None:
+def test_400_tool_choice_retries_once_with_auto() -> None:
+    import json
+
     seen: list[dict] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
-        import json
         body = json.loads(request.content)
         seen.append(body)
-        if "parallel_tool_calls" in body:
-            return httpx.Response(400, text="parallel_tool_calls is not supported")
+        if body["tool_choice"] == "required":
+            return httpx.Response(400, text="tool_choice required is not supported")
         return httpx.Response(200, json={"choices": [{"message": {"content": "ok", "tool_calls": []}}]})
 
     with httpx.Client(transport=httpx.MockTransport(handler)) as client, \
-            OpenRouterClient("test-only", client, model="custom/free:model") as model:
+            OpenRouterClient("test-only", client, model="custom/free:model", fallback_models=()) as model:
         assert model.complete([], [], "required").content == "ok"
     assert len(seen) == 2
     assert seen[0]["model"] == "custom/free:model"
-    assert "parallel_tool_calls" not in seen[1]
+    assert seen[0]["max_tokens"] == 2000
+    assert "parallel_tool_calls" not in seen[0]
     assert seen[1]["tool_choice"] == "auto"
+
+
+def test_fallback_chain_recovers_from_rate_limit_and_empty_reasoning_reply() -> None:
+    import json
+
+    models_tried: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        model_id = json.loads(request.content)["model"]
+        models_tried.append(model_id)
+        if len(models_tried) == 1:
+            return httpx.Response(429)
+        if len(models_tried) == 2:
+            return httpx.Response(200, json={"choices": [{"message": {"content": "", "tool_calls": []}}]})
+        return httpx.Response(200, json={"choices": [{"message": {"content": "verified", "tool_calls": []}}]})
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client, \
+            OpenRouterClient("test-only", client) as model:
+        assert model.complete([], [], "auto").content == "verified"
+    assert models_tried == [
+        "nvidia/nemotron-3-ultra-550b-a55b:free",
+        "z-ai/glm-5.3:free",
+        "google/gemma-4-31b-it:free",
+    ]
