@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import json
+import logging
 from dataclasses import dataclass
 from typing import Any
 
 import httpx
+
+logger = logging.getLogger(__name__)
 
 MODEL = "nvidia/nemotron-3-ultra-550b-a55b:free"
 FALLBACK_MODELS: tuple[str, ...] = (
@@ -107,27 +110,39 @@ class OpenRouterClient:
                     if "tool_choice" in lower or "required" in lower:
                         response = self._post({**body, "tool_choice": "auto"})
             except httpx.TransportError as error:
+                logger.warning("openrouter_attempt_failed model=%s reason=transport_error", model_id)
                 last_unavailable = ProviderUnavailable("AI provider is temporarily unavailable.")
                 last_unavailable.__cause__ = error
                 continue
             if response.status_code in (401, 403):
+                logger.warning("openrouter_attempt_failed model=%s status=%d reason=auth_rejected",
+                               model_id, response.status_code)
                 raise ProviderRejected("AI provider rejected the configured API key.")
             if response.status_code == 429 or response.status_code >= 500:
+                reason = "rate_limit" if response.status_code == 429 else "server_error"
+                logger.warning("openrouter_attempt_failed model=%s status=%d reason=%s",
+                               model_id, response.status_code, reason)
                 last_unavailable = ProviderUnavailable("AI provider is temporarily unavailable.")
                 continue
             if response.status_code == 404:
                 lower = response.text.lower()
                 if "tool" in lower or "no endpoints" in lower:
+                    logger.warning("openrouter_attempt_failed model=%s status=404 reason=tool_unsupported", model_id)
                     last_unavailable = ProviderUnavailable("Configured AI model does not currently support tool use.")
                 else:
+                    logger.warning("openrouter_attempt_failed model=%s status=404 reason=model_not_found", model_id)
                     last_rejected = ProviderRejected("Configured AI model is unavailable on OpenRouter.")
                 continue
             if response.status_code >= 400:
+                logger.warning("openrouter_attempt_failed model=%s status=%d reason=client_error",
+                               model_id, response.status_code)
                 last_rejected = ProviderRejected("AI provider rejected the request.")
                 continue
             reply = self._parse_reply(response)
             # Reasoning models can occasionally exhaust max_tokens and return an empty message.
             if not reply.content.strip() and not reply.tool_calls:
+                logger.warning("openrouter_attempt_failed model=%s status=%d reason=empty_reply",
+                               model_id, response.status_code)
                 last_unavailable = ProviderUnavailable("AI provider returned an empty response.")
                 continue
             return reply

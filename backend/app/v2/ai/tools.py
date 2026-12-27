@@ -46,8 +46,8 @@ class DatasetReader(Protocol):
 
 
 def _range(start: date, end: date) -> tuple[date, date]:
-    if start > end or (end - start).days > 3660:
-        raise AnalysisInputError("Date range must be ordered and at most ten years.")
+    if start > end or (end - start).days > 36600:
+        raise AnalysisInputError("Date range must be ordered and at most one hundred years.")
     return start, end
 
 

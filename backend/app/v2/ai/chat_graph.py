@@ -131,11 +131,15 @@ class ToolDispatcher:
 def _bounded_result(result: dict[str, Any]) -> dict[str, Any]:
     """Limit the provider view; the canonical tool result remains untouched."""
     projected = {key: list(value) if isinstance(value, list) else value for key, value in result.items()}
-    for key, value in projected.items():
+    truncated = False
+    for key in list(projected):
+        value = projected[key]
         if isinstance(value, list):
             while value and len(json.dumps(projected, ensure_ascii=False, default=str)) > MAX_TOOL_RESULT_BYTES:
                 value.pop()
-                projected["prompt_truncated"] = True
+                truncated = True
+    if truncated:
+        projected["prompt_truncated"] = True
     if len(json.dumps(projected, ensure_ascii=False, default=str)) > MAX_TOOL_RESULT_BYTES:
         raise AnalysisInputError("Tool result exceeds the AI context limit.")
     return projected
