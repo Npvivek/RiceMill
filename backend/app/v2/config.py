@@ -18,7 +18,7 @@ class Settings(BaseSettings):
     runtime_database_url: str = Field(default="", validation_alias="RUNTIME_DATABASE_URL", repr=False)
     openrouter_api_key: str = Field(default="", validation_alias="OPENROUTER_API_KEY", repr=False)
     openrouter_model: str = Field(
-        default="inclusionai/ling-3.0-flash-fin:free",
+        default="nvidia/nemotron-3-ultra-550b-a55b:free",
         validation_alias="OPENROUTER_MODEL",
     )
 

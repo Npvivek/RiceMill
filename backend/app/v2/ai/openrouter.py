@@ -8,8 +8,13 @@ from typing import Any
 
 import httpx
 
-MODEL = "inclusionai/ling-3.0-flash-fin:free"
+MODEL = "nvidia/nemotron-3-ultra-550b-a55b:free"
+FALLBACK_MODELS: tuple[str, ...] = (
+    "z-ai/glm-5.3:free",
+    "google/gemma-4-31b-it:free",
+)
 ENDPOINT = "https://openrouter.ai/api/v1/chat/completions"
+MAX_TOKENS = 2000
 
 
 class ProviderUnavailable(Exception):
@@ -35,12 +40,14 @@ class ModelReply:
 
 class OpenRouterClient:
     def __init__(self, api_key: str, client: httpx.Client | None = None,
-                 model: str = MODEL) -> None:
+                 model: str = MODEL,
+                 fallback_models: tuple[str, ...] = FALLBACK_MODELS) -> None:
         if not api_key:
             raise ProviderRejected("AI provider is not configured.")
         self._api_key = api_key
-        self._model = model.strip() or MODEL
-        self._client = client or httpx.Client(timeout=httpx.Timeout(25.0, connect=5.0))
+        primary = model.strip() or MODEL
+        self._models = tuple(dict.fromkeys([primary, *(m.strip() for m in fallback_models if m.strip())]))
+        self._client = client or httpx.Client(timeout=httpx.Timeout(30.0, connect=5.0))
         self._owns_client = client is None
 
     def __enter__(self) -> OpenRouterClient:
@@ -57,37 +64,8 @@ class OpenRouterClient:
             json=body,
         )
 
-    def complete(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]],
-                 tool_choice: str) -> ModelReply:
-        if len(json.dumps(messages, ensure_ascii=False)) > 48_000:
-            raise ProviderRejected("AI context exceeds its safe limit.")
-        body: dict[str, Any] = {
-            "model": self._model, "messages": messages, "tools": tools,
-            "tool_choice": tool_choice, "parallel_tool_calls": False,
-            "max_tokens": 700, "temperature": 0, "stream": False,
-        }
-        try:
-            response = self._post(body)
-            # Some OpenRouter providers reject parallel_tool_calls or tool_choice="required" with HTTP 400.
-            if response.status_code == 400:
-                lower = response.text.lower()
-                if "parallel_tool_calls" in lower or "tool_choice" in lower:
-                    retry_body = {key: value for key, value in body.items() if key != "parallel_tool_calls"}
-                    retry_body["tool_choice"] = "auto"
-                    response = self._post(retry_body)
-        except httpx.TransportError as error:
-            raise ProviderUnavailable("AI provider is temporarily unavailable.") from error
-        if response.status_code == 429 or response.status_code >= 500:
-            raise ProviderUnavailable("AI provider is temporarily unavailable.")
-        if response.status_code == 404:
-            lower = response.text.lower()
-            if "tool" in lower or "no endpoints" in lower:
-                raise ProviderUnavailable("Configured AI model does not currently support tool use.")
-            raise ProviderRejected("Configured AI model is unavailable on OpenRouter.")
-        if response.status_code in (401, 403):
-            raise ProviderRejected("AI provider rejected the configured API key.")
-        if response.status_code >= 400:
-            raise ProviderRejected("AI provider rejected the request.")
+    @staticmethod
+    def _parse_reply(response: httpx.Response) -> ModelReply:
         try:
             payload = response.json()
             message = payload["choices"][0]["message"]
@@ -109,3 +87,50 @@ class OpenRouterClient:
             return ModelReply(content, tuple(calls))
         except (KeyError, IndexError, TypeError, ValueError) as error:
             raise ProviderRejected("AI provider returned an invalid response.") from error
+
+    def complete(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]],
+                 tool_choice: str) -> ModelReply:
+        if len(json.dumps(messages, ensure_ascii=False)) > 48_000:
+            raise ProviderRejected("AI context exceeds its safe limit.")
+        last_unavailable: ProviderUnavailable | None = None
+        last_rejected: ProviderRejected | None = None
+        for model_id in self._models:
+            body: dict[str, Any] = {
+                "model": model_id, "messages": messages, "tools": tools,
+                "tool_choice": tool_choice,
+                "max_tokens": MAX_TOKENS, "temperature": 0, "stream": False,
+            }
+            try:
+                response = self._post(body)
+                if response.status_code == 400 and tool_choice != "auto":
+                    lower = response.text.lower()
+                    if "tool_choice" in lower or "required" in lower:
+                        response = self._post({**body, "tool_choice": "auto"})
+            except httpx.TransportError as error:
+                last_unavailable = ProviderUnavailable("AI provider is temporarily unavailable.")
+                last_unavailable.__cause__ = error
+                continue
+            if response.status_code in (401, 403):
+                raise ProviderRejected("AI provider rejected the configured API key.")
+            if response.status_code == 429 or response.status_code >= 500:
+                last_unavailable = ProviderUnavailable("AI provider is temporarily unavailable.")
+                continue
+            if response.status_code == 404:
+                lower = response.text.lower()
+                if "tool" in lower or "no endpoints" in lower:
+                    last_unavailable = ProviderUnavailable("Configured AI model does not currently support tool use.")
+                else:
+                    last_rejected = ProviderRejected("Configured AI model is unavailable on OpenRouter.")
+                continue
+            if response.status_code >= 400:
+                last_rejected = ProviderRejected("AI provider rejected the request.")
+                continue
+            reply = self._parse_reply(response)
+            # Reasoning models can occasionally exhaust max_tokens and return an empty message.
+            if not reply.content.strip() and not reply.tool_calls:
+                last_unavailable = ProviderUnavailable("AI provider returned an empty response.")
+                continue
+            return reply
+        if last_unavailable is not None:
+            raise last_unavailable
+        raise last_rejected or ProviderRejected("Configured AI models are unavailable on OpenRouter.")
