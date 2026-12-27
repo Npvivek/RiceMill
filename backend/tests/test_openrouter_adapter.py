@@ -81,7 +81,7 @@ def test_fallback_chain_recovers_from_rate_limit_and_empty_reasoning_reply() -> 
             OpenRouterClient("test-only", client) as model:
         assert model.complete([], [], "auto").content == "verified"
     assert models_tried == [
-        "nvidia/nemotron-3-ultra-550b-a55b:free",
+        "prime-intellect/intellect-4:free",
+        "particle-ai/particle-1:free",
         "z-ai/glm-5.3:free",
-        "google/gemma-4-31b-it:free",
     ]

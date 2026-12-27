@@ -11,10 +11,13 @@ import httpx
 
 logger = logging.getLogger(__name__)
 
-MODEL = "nvidia/nemotron-3-ultra-550b-a55b:free"
+MODEL = "prime-intellect/intellect-4:free"
 FALLBACK_MODELS: tuple[str, ...] = (
+    "particle-ai/particle-1:free",
     "z-ai/glm-5.3:free",
     "google/gemma-4-31b-it:free",
+    "nvidia/nemotron-3.5-lightning:free",
+    "openrouter/free",
 )
 ENDPOINT = "https://openrouter.ai/api/v1/chat/completions"
 MAX_TOKENS = 2000
@@ -50,7 +53,7 @@ class OpenRouterClient:
         self._api_key = api_key
         primary = model.strip() or MODEL
         self._models = tuple(dict.fromkeys([primary, *(m.strip() for m in fallback_models if m.strip())]))
-        self._client = client or httpx.Client(timeout=httpx.Timeout(30.0, connect=5.0))
+        self._client = client or httpx.Client(timeout=httpx.Timeout(15.0, connect=4.0))
         self._owns_client = client is None
 
     def __enter__(self) -> OpenRouterClient:

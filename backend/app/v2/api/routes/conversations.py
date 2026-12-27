@@ -1,5 +1,6 @@
 """Authenticated owner-only AI threads for a committed workbook."""
 
+import logging
 from datetime import datetime
 from typing import Literal
 from uuid import UUID
@@ -15,6 +16,7 @@ from app.v2.auth import AuthenticatedUser, get_current_user
 from app.v2.config import Settings, get_settings
 from app.v2.db import runtime_engine
 
+logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
@@ -101,6 +103,7 @@ def list_conversations(
     except (ConversationFailure, AnalysisFailure) as error:
         raise _raise(error) from error
     except (SQLAlchemyError, psycopg.Error, OSError) as error:
+        logger.warning("conversations_db_error route=list_conversations error_type=%s", type(error).__name__)
         raise HTTPException(status_code=503, detail="Conversations are temporarily unavailable.") from error
 
 
@@ -116,6 +119,7 @@ def create_conversation(
     except (ConversationFailure, AnalysisFailure) as error:
         raise _raise(error) from error
     except (SQLAlchemyError, psycopg.Error, OSError) as error:
+        logger.warning("conversations_db_error route=create_conversation error_type=%s", type(error).__name__)
         raise HTTPException(status_code=503, detail="Conversations are temporarily unavailable.") from error
 
 
@@ -133,6 +137,7 @@ def send_message(
     except (ConversationFailure, AnalysisFailure) as error:
         raise _raise(error) from error
     except (SQLAlchemyError, psycopg.Error, OSError) as error:
+        logger.warning("conversations_db_error route=send_message error_type=%s", type(error).__name__)
         raise HTTPException(status_code=503, detail="Conversations are temporarily unavailable.") from error
 
 
@@ -148,4 +153,5 @@ def get_conversation(
     except (ConversationFailure, AnalysisFailure) as error:
         raise _raise(error) from error
     except (SQLAlchemyError, psycopg.Error, OSError) as error:
+        logger.warning("conversations_db_error route=get_conversation error_type=%s", type(error).__name__)
         raise HTTPException(status_code=503, detail="Conversations are temporarily unavailable.") from error
