@@ -11,7 +11,9 @@ from pydantic import BaseModel
 from app.v2.auth import AuthenticatedUser, bearer_scheme, get_current_user
 from app.v2.config import Settings, get_settings
 from app.v2.db import runtime_engine
-from app.v2.imports.models import ImportDetail, ImportFailure, ImportPage, ImportResult, TransactionRecord
+from app.v2.imports.models import (
+    ExcludedSummaryItem, ImportDetail, ImportFailure, ImportPage, ImportResult, TransactionRecord,
+)
 from app.v2.imports.parser import MAX_COMPRESSED_BYTES
 from app.v2.imports.service import ImportService, PostgresImportRepository, SupabaseStorageGateway
 
@@ -47,12 +49,20 @@ class TransactionResponse(BaseModel):
     direction: str
     amount: str
     category: str
+    value_source: str = "literal"
+
+
+class ExcludedSummaryItemResponse(BaseModel):
+    sheet_name: str
+    reason: str
+    count: int
 
 
 class ImportDetailResponse(BaseModel):
     import_record: ImportSummaryResponse
     dataset_version_id: UUID | None
     transactions: list[TransactionResponse]
+    excluded_summary: list[ExcludedSummaryItemResponse] = []
     page: int
     page_size: int
     total: int
@@ -79,7 +89,13 @@ def _transaction(record: TransactionRecord) -> TransactionResponse:
         id=record.id, source_sheet=record.source_sheet, source_row=record.source_row,
         transaction_date=record.transaction_date, description=record.description,
         direction=record.direction, amount=f"{record.amount:.2f}", category=record.category,
+        value_source=record.value_source,
     )
+
+
+def _excluded_summary(items: tuple[ExcludedSummaryItem, ...]) -> list[ExcludedSummaryItemResponse]:
+    return [ExcludedSummaryItemResponse(sheet_name=item.sheet_name, reason=item.reason, count=item.count)
+            for item in items]
 
 
 def _failure(error: ImportFailure) -> JSONResponse:
@@ -163,6 +179,7 @@ def get_import(
         return _failure(error)
     return ImportDetailResponse(
         import_record=_summary(result.result), transactions=[_transaction(item) for item in result.transactions],
+        excluded_summary=_excluded_summary(result.excluded_summary),
         page=result.page, page_size=result.page_size, total=result.total,
         dataset_version_id=result.dataset_version_id,
     )

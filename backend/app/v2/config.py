@@ -17,6 +17,10 @@ class Settings(BaseSettings):
     docs_enabled: bool = Field(default=True, validation_alias="DOCS_ENABLED")
     runtime_database_url: str = Field(default="", validation_alias="RUNTIME_DATABASE_URL", repr=False)
     openrouter_api_key: str = Field(default="", validation_alias="OPENROUTER_API_KEY", repr=False)
+    openrouter_model: str = Field(
+        default="inclusionai/ling-3.0-flash-fin:free",
+        validation_alias="OPENROUTER_MODEL",
+    )
 
     @property
     def cors_origins(self) -> list[str]:

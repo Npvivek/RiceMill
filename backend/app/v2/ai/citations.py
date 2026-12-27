@@ -24,6 +24,10 @@ NUMBER = re.compile(
 class CitationError(ValueError):
     """Model output cannot be safely shown or persisted."""
 
+    def __init__(self, message: str, reason: str = "citation_invalid") -> None:
+        super().__init__(message)
+        self.reason = reason
+
 
 @dataclass(frozen=True)
 class CitationSegment:
@@ -72,29 +76,29 @@ def validate_citations(answer: str, evidence: dict[str, dict[str, Any]]) -> list
     caller must keep evidence limited to this turn's authorized read-only tools.
     """
     if not answer or len(answer) > 4000 or "<!" in answer:
-        raise CitationError("Answer is empty, too long, or contains forbidden XML.")
+        raise CitationError("Answer is empty, too long, or contains forbidden XML.", "malformed_answer")
     try:
         root = ElementTree.fromstring(f"<answer>{answer}</answer>")
     except (ParseError, ValueError, DefusedXmlException) as error:
-        raise CitationError("Answer contains malformed XML.") from error
+        raise CitationError("Answer contains malformed XML.", "malformed_xml") from error
     segments: list[CitationSegment] = []
 
     def plain(value: str | None) -> None:
         if value:
             if NUMBER.search(value) or any(mark in value for mark in ('"', '“', '”', '`')):
-                raise CitationError("Numeric claim is outside an evidence citation.")
+                raise CitationError("Numeric claim is outside an evidence citation.", "numeric_outside_cite")
             segments.append(CitationSegment(value))
 
     plain(root.text)
     for child in root:
         if child.tag != "cite" or set(child.attrib) != {"ref"} or len(child):
-            raise CitationError("Only flat cite tags with one ref are allowed.")
+            raise CitationError("Only flat cite tags with one ref are allowed.", "invalid_tag")
         ref = child.attrib["ref"]
         expected, source_ref = _resolve(ref, evidence)
         if child.text != expected:
-            raise CitationError("Citation text does not exactly match its tool value.")
+            raise CitationError("Citation text does not exactly match its tool value.", "text_mismatch")
         segments.append(CitationSegment(expected, ref, source_ref))
         plain(child.tail)
     if not any(segment.ref for segment in segments):
-        raise CitationError("A response needs at least one verified citation.")
+        raise CitationError("A response needs at least one verified citation.", "missing_cite")
     return segments

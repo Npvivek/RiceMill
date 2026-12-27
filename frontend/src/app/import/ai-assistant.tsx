@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { LoaderCircle, MessageCircle, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
-  createV2Conversation, getV2Conversation, sendV2Message, type Conversation,
+  ApiError, createV2Conversation, listV2Conversations, sendV2Message, type Conversation,
 } from "@/lib/api/client";
 
 type Props = {
@@ -31,6 +31,7 @@ export function AiAssistant({ versionId, onEvidenceClick }: Props) {
   const [anomalies, setAnomalies] = useState<Conversation | null>(null);
   const [chat, setChat] = useState<Conversation | null>(null);
   const [question, setQuestion] = useState("");
+  const [aiConfigured, setAiConfigured] = useState<boolean | null>(null);
   const [anomalyBusy, setAnomalyBusy] = useState(true);
   const [chatBusy, setChatBusy] = useState(false);
   const [anomalyError, setAnomalyError] = useState("");
@@ -38,26 +39,35 @@ export function AiAssistant({ versionId, onEvidenceClick }: Props) {
 
   useEffect(() => {
     let alive = true;
-    const savedAnomaly = sessionStorage.getItem(`rice-anomalies:${versionId}`);
-    const savedChat = sessionStorage.getItem(`rice-chat:${versionId}`);
     const load = async () => {
       try {
-        const record = savedAnomaly ? await getV2Conversation(savedAnomaly)
-          : await createV2Conversation(versionId, "anomalies");
-        if (alive) {
-          sessionStorage.setItem(`rice-anomalies:${versionId}`, record.id);
-          setAnomalies(record);
+        const listed = await listV2Conversations(versionId);
+        if (!alive) return;
+        setAiConfigured(listed.ai_configured);
+        const existingAnomaly = listed.items.find((item) => item.mode === "anomalies") ?? null;
+        const existingChat = listed.items.find((item) => item.mode === "chat") ?? null;
+        setChat(existingChat);
+        if (existingAnomaly) {
+          setAnomalies(existingAnomaly);
+          return;
         }
+        if (!listed.ai_configured) {
+          return;
+        }
+        const created = await createV2Conversation(versionId, "anomalies");
+        if (alive) setAnomalies(created);
       } catch (cause) {
-        if (alive) setAnomalyError(errorText(cause));
+        if (!alive) return;
+        if (cause instanceof ApiError && cause.code === "ai_not_configured") {
+          setAiConfigured(false);
+          return;
+        }
+        setAnomalyError(errorText(cause));
       } finally {
         if (alive) setAnomalyBusy(false);
       }
     };
     void load();
-    if (savedChat) void getV2Conversation(savedChat).then((record) => {
-      if (alive) setChat(record);
-    }).catch(() => { sessionStorage.removeItem(`rice-chat:${versionId}`); });
     return () => { alive = false; };
   }, [versionId]);
 
@@ -66,9 +76,13 @@ export function AiAssistant({ versionId, onEvidenceClick }: Props) {
     setAnomalyError("");
     try {
       const record = await createV2Conversation(versionId, "anomalies");
-      sessionStorage.setItem(`rice-anomalies:${versionId}`, record.id);
       setAnomalies(record);
+      setAiConfigured(true);
     } catch (cause) {
+      if (cause instanceof ApiError && cause.code === "ai_not_configured") {
+        setAiConfigured(false);
+        return;
+      }
       setAnomalyError(errorText(cause));
     } finally {
       setAnomalyBusy(false);
@@ -78,16 +92,20 @@ export function AiAssistant({ versionId, onEvidenceClick }: Props) {
   async function send(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const content = question.trim();
-    if (!content || chatBusy) return;
+    if (!content || chatBusy || aiConfigured === false) return;
     setChatBusy(true);
     setChatError("");
     try {
       const thread = chat ?? await createV2Conversation(versionId, "chat");
-      sessionStorage.setItem(`rice-chat:${versionId}`, thread.id);
+      setChat(thread);
       const record = await sendV2Message(thread.id, content);
       setChat(record);
       setQuestion("");
     } catch (cause) {
+      if (cause instanceof ApiError && cause.code === "ai_not_configured") {
+        setAiConfigured(false);
+        return;
+      }
       setChatError(errorText(cause));
     } finally {
       setChatBusy(false);
@@ -96,10 +114,13 @@ export function AiAssistant({ versionId, onEvidenceClick }: Props) {
 
   const latest = anomalies?.messages.findLast((message) => message.author_type === "assistant");
   return <section className="space-y-5 border-t border-stone-200 pt-5 dark:border-stone-800" aria-label="AI assistant">
+    {aiConfigured === false && <p role="status" className="rounded-lg border border-stone-200 bg-stone-50 p-3 text-sm text-stone-700 dark:border-stone-800 dark:bg-stone-900 dark:text-stone-300">
+      Live AI observations and chat are not configured yet. Add <code className="rounded bg-stone-200 px-1 py-0.5 text-xs dark:bg-stone-800">OPENROUTER_API_KEY</code> on the backend service to enable them. Deterministic Insights above still work.
+    </p>}
     <div className="space-y-2 rounded-xl border border-amber-200 bg-amber-50/60 p-4 dark:border-amber-900 dark:bg-amber-950/20">
       <h3 className="flex items-center gap-2 text-lg font-semibold"><Sparkles className="h-5 w-5" /> Intelligent anomalies</h3>
-      <p className="text-sm text-stone-600 dark:text-stone-400">AI observations from a bounded sample of the original descriptions. Verify cited ledger entries before acting.</p>
-      {anomalyBusy && <p role="status" className="flex items-center gap-2 text-sm"><LoaderCircle className="h-4 w-4 animate-spin" /> Reading workbook descriptions…</p>}
+      <p className="text-sm text-stone-600 dark:text-stone-400">AI observations from data quality, unusual entries, duplicates, and recent raw descriptions. Verify cited ledger entries before acting.</p>
+      {anomalyBusy && <p role="status" className="flex items-center gap-2 text-sm"><LoaderCircle className="h-4 w-4 animate-spin" /> Reviewing workbook evidence…</p>}
       {anomalyError && <p role="alert" className="text-sm text-rose-700">{anomalyError}</p>}
       {latest && <div className="space-y-2 text-sm">
         <p className="font-medium">{latest.response_kind === "fallback" ? "Deterministic fallback" : latest.response_kind === "abstained" ? "Unable to verify" : "AI observation"}</p>
@@ -107,7 +128,7 @@ export function AiAssistant({ versionId, onEvidenceClick }: Props) {
         {latest.response_kind === "fallback" && anomalies?.fallback_findings?.map((finding, index) =>
           <p key={index}><strong>{finding.title}:</strong> {finding.explanation}</p>)}
       </div>}
-      <Button type="button" variant="outline" disabled={anomalyBusy} onClick={() => void refreshAnomalies()}>Refresh observations</Button>
+      <Button type="button" variant="outline" disabled={anomalyBusy || aiConfigured === false} onClick={() => void refreshAnomalies()}>Refresh observations</Button>
     </div>
     <div className="space-y-3 rounded-xl border border-stone-200 p-4 dark:border-stone-800">
       <h3 className="flex items-center gap-2 text-lg font-semibold"><MessageCircle className="h-5 w-5" /> Ask about this workbook</h3>
@@ -120,10 +141,10 @@ export function AiAssistant({ versionId, onEvidenceClick }: Props) {
       </div>)}
       <form onSubmit={(event) => void send(event)} className="flex flex-col gap-2 sm:flex-row">
         <label htmlFor="workbook-question" className="sr-only">Question about this workbook</label>
-        <input id="workbook-question" value={question} maxLength={2000} disabled={chatBusy}
-          onChange={(event) => setQuestion(event.target.value)} placeholder="Ask about a transaction or cash flow…"
-          className="min-w-0 flex-1 rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm dark:border-stone-700 dark:bg-gray-900" />
-        <Button type="submit" disabled={chatBusy || !question.trim()}>{chatBusy ? "Checking evidence…" : "Ask"}</Button>
+        <input id="workbook-question" value={question} maxLength={2000} disabled={chatBusy || aiConfigured === false}
+          onChange={(event) => setQuestion(event.target.value)} placeholder={aiConfigured === false ? "Configure OPENROUTER_API_KEY to ask questions…" : "Ask about a transaction or cash flow…"}
+          className="min-w-0 flex-1 rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm disabled:opacity-60 dark:border-stone-700 dark:bg-gray-900" />
+        <Button type="submit" disabled={chatBusy || aiConfigured === false || !question.trim()}>{chatBusy ? "Checking evidence…" : "Ask"}</Button>
       </form>
       {chatError && <p role="alert" className="text-sm text-rose-700">{chatError}</p>}
     </div>

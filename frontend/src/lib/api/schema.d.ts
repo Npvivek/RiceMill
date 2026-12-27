@@ -96,7 +96,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** List Conversations */
+        get: operations["list_conversations_v2_conversations_get"];
         put?: never;
         /** Create Conversation */
         post: operations["create_conversation_v2_conversations_post"];
@@ -322,6 +323,13 @@ export interface components {
             /** Text */
             text: string;
         };
+        /** ConversationListResponse */
+        ConversationListResponse: {
+            /** Ai Configured */
+            ai_configured: boolean;
+            /** Items */
+            items: components["schemas"]["ConversationResponse"][];
+        };
         /** ConversationMessageResponse */
         ConversationMessageResponse: {
             /**
@@ -396,6 +404,15 @@ export interface components {
             /** Id */
             id: string;
         };
+        /** ExcludedSummaryItemResponse */
+        ExcludedSummaryItemResponse: {
+            /** Count */
+            count: number;
+            /** Reason */
+            reason: string;
+            /** Sheet Name */
+            sheet_name: string;
+        };
         /** FindingResponse */
         FindingResponse: {
             /** Explanation */
@@ -436,6 +453,11 @@ export interface components {
         ImportDetailResponse: {
             /** Dataset Version Id */
             dataset_version_id: string | null;
+            /**
+             * Excluded Summary
+             * @default []
+             */
+            excluded_summary: components["schemas"]["ExcludedSummaryItemResponse"][];
             import_record: components["schemas"]["ImportSummaryResponse"];
             /** Page */
             page: number;
@@ -556,6 +578,11 @@ export interface components {
              * Format: date
              */
             transaction_date: string;
+            /**
+             * Value Source
+             * @default literal
+             */
+            value_source: string;
         };
         /** ValidationError */
         ValidationError: {
@@ -745,6 +772,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AnalysisErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_conversations_v2_conversations_get: {
+        parameters: {
+            query: {
+                dataset_version_id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationListResponse"];
                 };
             };
             /** @description Validation Error */

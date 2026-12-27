@@ -18,12 +18,12 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.v2.imports.models import (
-    Direction, ImportDetail, ImportFailure, ImportPage, ImportResult, ImportStatus,
+    Direction, ExcludedSummaryItem, ImportDetail, ImportFailure, ImportPage, ImportResult, ImportStatus,
     ParsedWorkbook, ParseError, TransactionRecord,
 )
-from app.v2.imports.parser import MAX_COMPRESSED_BYTES, parse_workbook
+from app.v2.imports.parser import MAX_COMPRESSED_BYTES, classify_transaction_formula, parse_workbook
 
-PARSER_VERSION = "c2"
+PARSER_VERSION = "c3"
 STORAGE_BUCKET = "mill-workbooks"
 
 
@@ -286,7 +286,7 @@ class PostgresImportRepository:
                     raise ImportFailure("transaction_not_found", "Source transaction not found in this import.", 404)
                 page = int(offset) // page_size + 1
             rows = session.execute(text("""
-                select t.id, s.sheet_name, s.row_number, t.transaction_date, t.description,
+                select t.id, s.sheet_name, s.row_number, s.raw_cells, t.transaction_date, t.description,
                        t.direction, t.amount, t.category
                 from public.transactions t
                 join public.source_rows s on s.id = t.source_row_id
@@ -300,8 +300,26 @@ class PostgresImportRepository:
                 transaction_date=row["transaction_date"], description=row["description"],
                 direction=cast(Direction, row["direction"]), amount=Decimal(row["amount"]),
                 category=row["category"],
+                value_source=classify_transaction_formula(
+                    row["raw_cells"] if isinstance(row["raw_cells"], dict) else {},
+                    Decimal(row["amount"]),
+                ),
             ) for row in rows)
-            return ImportDetail(summary, transactions, page, page_size, summary.transaction_count, version_id)
+            excluded_summary: tuple[ExcludedSummaryItem, ...] = ()
+            if version_id is not None:
+                grouped = session.execute(text("""
+                    select sheet_name, coalesce(exclusion_reason, 'unknown') as reason, count(*)::int as count
+                    from public.source_rows
+                    where dataset_version_id = :version_id and parse_status = 'excluded'
+                    group by sheet_name, coalesce(exclusion_reason, 'unknown')
+                    order by count(*) desc, sheet_name, reason
+                """), {"version_id": version_id}).mappings().all()
+                excluded_summary = tuple(
+                    ExcludedSummaryItem(sheet_name=item["sheet_name"], reason=item["reason"], count=item["count"])
+                    for item in grouped
+                )
+            return ImportDetail(summary, transactions, page, page_size, summary.transaction_count,
+                                version_id, excluded_summary)
 
 
 class ImportService:

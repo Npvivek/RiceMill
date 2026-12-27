@@ -15,8 +15,9 @@ THREAD = uuid4()
 
 
 class FakeService:
-    def __init__(self) -> None:
+    def __init__(self, ai_configured: bool = True) -> None:
         self.calls: list[tuple] = []
+        self.ai_configured = ai_configured
 
     def _record(self, user_id: UUID, thread_id: UUID) -> dict:
         if user_id != USER or thread_id != THREAD:
@@ -25,6 +26,12 @@ class FakeService:
                 "created_at": datetime.now(UTC), "messages": [{"id": uuid4(),
                 "author_type": "assistant", "content": "Verified.", "segments": [{"text": "Verified."}],
                 "response_kind": "normal", "created_at": datetime.now(UTC)}]}
+
+    def list_for_version(self, user_id: UUID, version_id: UUID) -> list[dict]:
+        self.calls.append(("list", user_id, version_id))
+        if user_id != USER or version_id != VERSION:
+            raise ConversationFailure("version_not_found", "Dataset not found.", 404)
+        return [self._record(user_id, THREAD)]
 
     def create(self, user_id: UUID, version_id: UUID, mode: str) -> dict:
         self.calls.append(("create", user_id, version_id, mode))
@@ -55,6 +62,7 @@ def test_create_send_and_read_use_only_verified_subject() -> None:
         sent = client.post(f"/v2/conversations/{THREAD}/messages", json={"content": "  Why?  "})
         assert sent.status_code == 200
         assert ("post", USER, THREAD, "Why?") in service.calls
+        assert client.get(f"/v2/conversations?dataset_version_id={VERSION}").json()["ai_configured"] is True
         assert client.get(f"/v2/conversations/{THREAD}").status_code == 200
         assert client.get(f"/v2/conversations/{uuid4()}").status_code == 404
         assert client.post(f"/v2/conversations/{THREAD}/messages", json={"content": " "}).status_code == 422

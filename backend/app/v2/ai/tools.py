@@ -10,7 +10,7 @@ from decimal import Decimal
 from typing import Any, Protocol
 from uuid import UUID
 
-MAX_ROWS = 10_000
+MAX_ROWS = 25_000
 MAX_PAGE = 100
 
 
@@ -74,7 +74,7 @@ class AnalysisTools:
     def _snapshot(self, version_id: UUID) -> DatasetSnapshot:
         snapshot = self.reader.load(self.user_id, version_id)
         if len(snapshot.rows) > MAX_ROWS:
-            raise AnalysisInputError("Dataset exceeds the 10,000-transaction analysis limit.")
+            raise AnalysisInputError("Dataset exceeds the 25,000-transaction analysis limit.")
         return snapshot
 
     def get_data_quality(self, version_id: UUID) -> dict[str, Any]:

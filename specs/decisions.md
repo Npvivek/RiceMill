@@ -141,3 +141,16 @@ Reason: A malformed header or mapping on one sheet should not block usable trans
 Alternatives considered:
 - Reject the workbook for any malformed sheet: rejected because it blocks otherwise usable sheets.
 - Guess a mapping for the malformed sheet: rejected because it risks false ledger entries.
+
+## 2026-12-27 — Hybrid formula evaluation and ledger-shaped Summary sheets
+Decision: Supersede the blanket `"summary"` sheet skip and blanket formula-row exclusion in the deterministic parser. Parse a sheet named `"summary"` when it contains a valid transaction header and inferred direction; keep breakdown (`breakup`) and payable-reconciliation sheets (headers containing both `balance` and `total paid`) excluded per row to avoid double-counting. Evaluate literal arithmetic formulas (`+ - * /`, numeric literals only) with a safe `Decimal` AST allowlist (`formula_evaluated`), use finite numeric Excel cached values for cell-reference formulas (`formula_cached`), and keep missing/error/unsafe formulas excluded as `formula_value`.
+Reason: Real mill workbooks store the primary expense ledger under `Summary`, `breakup of paddy` duplicates `Revenue` entries, and `raja paddy` tracks supplier bills plus installment payments with subtotals. Literal arithmetic and finite cached numbers recover ~294 real transactions while keeping provenance auditable without changing stored raw cells.
+Alternatives considered:
+- Exclude all formulas permanently: rejected because it silently dropped hundreds of real income and expense lines.
+- Include `breakup of paddy` or `raja paddy` as cash ledgers: rejected because both cause substantial double-counting.
+
+## 2026-12-27 — Configurable OpenRouter model and graceful tool-use fallback
+Decision: Read the OpenRouter model slug from `OPENROUTER_MODEL` (defaulting to `inclusionai/ling-3.0-flash-fin:free`), treat OpenRouter `404` tool-unsupported responses as `ProviderUnavailable` (deterministic fallback), commit anomaly conversations only after generation succeeds, and expose `GET /v2/conversations?dataset_version_id=...` with `ai_configured` so the UI reloads Postgres history without firing failing calls when unconfigured. Keep the strict XML `<cite>` numeric guard intact.
+Reason: Free-tier OpenRouter endpoints intermittently reject native tool-use payloads; decoupling the model from code and surfacing explicit setup/fallback states keeps the app trustworthy without relaxing evidence checks.
+Alternatives considered:
+- Remove tool calling or relax numeric citation validation: rejected because unverified model math violates the source-of-truth invariant.
