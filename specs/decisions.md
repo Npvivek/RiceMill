@@ -127,3 +127,17 @@ Rollback: Drop those seven D policies and revoke INSERT/UPDATE on `analysis_runs
 Alternatives considered:
 - Use migration credentials in Render: rejected because privileged credentials do not belong in the request service.
 - Grant broad table access without RLS: rejected because direct SQL must remain workspace-scoped.
+
+## 2026-09-25 — Exclude malformed transaction rows without aborting valid imports
+Decision: Supersede strict all-or-fail parsing for row-level formatting errors: preserve each bad row and reason in `source_rows`, exclude it from transactions and totals, and commit the valid rows. Keep workbook-level mapping errors and workbooks with no valid transactions fatal. Let the original uploader retry a failed same-hash import in place.
+Reason: One malformed entry should not block the other usable transactions, and an earlier failed hash must not prevent retry after a parser fix. The import detail shows how many source rows were excluded, but the current UI does not expose each excluded row; users must compare the original workbook before relying on incomplete totals.
+Alternatives considered:
+- Reject the entire workbook for any bad row: rejected because one malformed entry prevented otherwise valid imports.
+- Guess missing values or use formula caches: rejected because this could introduce false transactions into the canonical ledger.
+
+## 2026-09-25 — Skip malformed sheets when other sheets have valid transactions
+Decision: Supersede the sheet-level part of the prior strict import decision. On a sheet-level `ParseError`, retain one excluded source-row marker with the reason and continue; reject the workbook if no valid transactions remain.
+Reason: A malformed header or mapping on one sheet should not block usable transactions on another. The marker preserves the sheet, representative raw row, and error, while the original workbook remains the full source for review.
+Alternatives considered:
+- Reject the workbook for any malformed sheet: rejected because it blocks otherwise usable sheets.
+- Guess a mapping for the malformed sheet: rejected because it risks false ledger entries.

@@ -2,7 +2,7 @@
 
 Date: 2026-09-22
 Updated: 2026-09-23
-Status: behavior spec. See the [active handoff](../tasks/rice-mill-v2.md) for progress and the [dated recon](../tasks/rice-mill-v2-recon-2026-09-23.md) for code evidence. No purchases authorized.
+Status: behavior spec. See the [active handoff](../tasks/rice-mill-v2.md) for progress and the [archived recon](../tasks/archive/rice-mill-v2-recon-2026-09-23.md) for code evidence. No purchases authorized.
 
 ## 1. Outcome and decisions
 
@@ -25,7 +25,7 @@ Supabase Free listed 500 MB database storage, 1 GB file storage, possible inacti
 
 ## 3. Repository state
 
-See the [2026-09-23 recon](../tasks/rice-mill-v2-recon-2026-09-23.md) for dated code findings. Verify changed code before acting on that snapshot.
+See the [archived 2026-09-23 recon](../tasks/archive/rice-mill-v2-recon-2026-09-23.md) for dated code findings. Verify changed code before acting on that snapshot.
 
 ## 4. Architecture
 

@@ -22,6 +22,20 @@ def workbook_bytes(sheet_name: str, rows: list[list[object]]) -> bytes:
     return output.getvalue()
 
 
+def multi_sheet_workbook_bytes(sheets: list[tuple[str, list[list[object]]]]) -> bytes:
+    workbook = Workbook()
+    for index, (name, rows) in enumerate(sheets):
+        sheet = workbook.active if index == 0 else workbook.create_sheet()
+        assert sheet is not None
+        sheet.title = name
+        for row in rows:
+            sheet.append(row)
+    output = BytesIO()
+    workbook.save(output)
+    workbook.close()
+    return output.getvalue()
+
+
 def test_refund_reverses_expense_direction_without_float_money() -> None:
     data = workbook_bytes("Expenses", [
         ["Date", "Description", "Amount"],
@@ -36,14 +50,16 @@ def test_refund_reverses_expense_direction_without_float_money() -> None:
     assert str(parsed.income_total) == "200.25"
 
 
-def test_formula_without_cached_value_fails_closed() -> None:
+def test_formula_row_is_excluded_without_using_a_cached_value() -> None:
     data = workbook_bytes("Income", [
         ["Date", "Description", "Amount"],
         ["01/09/2026", "Rice sale", "=100+25"],
+        ["02/09/2026", "Bran sale", "25.00"],
     ])
-    with pytest.raises(ParseError, match="formula") as error:
-        parse_workbook(data)
-    assert error.value.code == "formula_value"
+    parsed = parse_workbook(data)
+    assert [(row.row_number, str(row.amount)) for row in parsed.rows] == [(3, "25.00")]
+    assert [(row.row_number, row.reason, row.raw_cells["C"]) for row in parsed.excluded_rows
+            if row.reason == "formula_value"] == [(2, "formula_value", "=100+25")]
 
 
 def test_telugu_and_english_descriptions_survive_unchanged() -> None:
@@ -76,38 +92,48 @@ def test_total_word_inside_a_real_description_is_not_silently_excluded() -> None
     assert len(parsed.rows) == 1
 
 
-def test_invalid_date_with_amount_rejects_entire_workbook() -> None:
-    data = workbook_bytes("Income", [
+def test_bad_transaction_rows_are_excluded_with_source_values_and_reasons() -> None:
+    parsed = parse_workbook(workbook_bytes("Income", [
         ["Date", "Description", "Amount"],
+        ["01/09/2026", "Good sale", "10.00"],
         ["31/02/2026", "Rice sale", "10.00"],
-    ])
-    with pytest.raises(ParseError) as error:
-        parse_workbook(data)
-    assert error.value.code == "invalid_date"
-
-
-def test_invalid_date_and_amount_together_cannot_disappear_as_a_note() -> None:
-    data = workbook_bytes("Income", [
-        ["Date", "Description", "Amount"],
+        ["02/09/2026", "Transport advance", None],
+        [None, "Rice sale", "12.00"],
+        ["03/09/2026", None, "13.00"],
         ["31/02/2026", "Rice sale", "1,2,3"],
-    ])
-    with pytest.raises(ParseError) as error:
-        parse_workbook(data)
-    assert error.value.code == "invalid_transaction"
+        ["04/09/2026", "Rice sale", "1.234"],
+        ["05/09/2026", "Rice sale", "14.00"],
+    ]))
+    assert [(row.row_number, str(row.amount)) for row in parsed.rows] == [(2, "10.00"), (9, "14.00")]
+    assert [(row.row_number, row.reason) for row in parsed.excluded_rows] == [
+        (1, "header_or_prelude"), (3, "invalid_date"), (4, "missing_amount"),
+        (5, "invalid_date"), (6, "missing_description"), (7, "invalid_transaction"),
+        (8, "amount_precision"),
+    ]
+    assert parsed.excluded_rows[2].raw_cells == {"A": "02/09/2026", "B": "Transport advance"}
+    assert parsed.excluded_rows[5].raw_cells["C"] == "1,2,3"
+    assert str(parsed.income_total) == "24.00"
 
 
-def test_split_debit_credit_parses_per_row_and_rejects_both_filled() -> None:
+def test_split_debit_credit_parses_per_row_and_excludes_both_filled() -> None:
     rows = [
         ["Date", "Description", "Debit", "Credit"],
         ["01/09/2026", "Paddy", "50.00", None],
         ["02/09/2026", "Rice sale", None, "75.00"],
     ]
+    rows.append(["03/09/2026", "Unclear", "1.00", "2.00"])
     parsed = parse_workbook(workbook_bytes("Ledger", rows))
     assert [row.direction for row in parsed.rows] == ["expense", "income"]
-    rows.append(["03/09/2026", "Unclear", "1.00", "2.00"])
+    assert parsed.excluded_rows[-1].reason == "ambiguous_direction"
+    assert parsed.excluded_rows[-1].raw_cells["D"] == "2.00"
+
+
+def test_no_valid_transactions_still_rejects_workbook() -> None:
     with pytest.raises(ParseError) as error:
-        parse_workbook(workbook_bytes("Ledger", rows))
-    assert error.value.code == "ambiguous_direction"
+        parse_workbook(workbook_bytes("Income", [
+            ["Date", "Description", "Amount"], ["31/02/2026", "Rice sale", "10.00"],
+        ]))
+    assert error.value.code == "no_transactions"
 
 
 def test_overlapping_workbooks_are_independent_parser_inputs() -> None:
@@ -122,11 +148,44 @@ def test_overlapping_workbooks_are_independent_parser_inputs() -> None:
     assert len(parse_workbook(second).rows) == 2
 
 
-def test_ambiguous_amount_headers_reject_workbook() -> None:
+@pytest.mark.parametrize(("bad_rows", "expected_reason", "expected_number", "expected_column", "expected_cell"), [
+    ([
+        ["Paddy register"],
+        ["Date", "Description", "Amount", "Amt"],
+        ["01/09/2026", "Paddy", "10.00", "10.00"],
+    ], "ambiguous_columns", 2, "C", "Amount"),
+    ([
+        ["Paddy register"],
+        ["01/09/2026", "Paddy", "10.00"],
+    ], "missing_header", 1, "A", "Paddy register"),
+])
+def test_malformed_sheet_is_excluded_once_and_valid_sheet_still_imports(
+    bad_rows: list[list[object]], expected_reason: str, expected_number: int,
+    expected_column: str, expected_cell: str,
+) -> None:
+    data = multi_sheet_workbook_bytes([
+        ("raja paddy", bad_rows),
+        ("Expenses", [
+            ["Date", "Description", "Amount"],
+            ["02/09/2026", "Diesel", "25.00"],
+        ]),
+    ])
+    parsed = parse_workbook(data)
+    assert [(row.sheet_name, row.row_number, str(row.amount)) for row in parsed.rows] == [
+        ("Expenses", 2, "25.00"),
+    ]
+    skipped_sheet = [row for row in parsed.excluded_rows if row.sheet_name == "raja paddy"]
+    assert len(skipped_sheet) == 1
+    assert skipped_sheet[0].row_number == expected_number
+    assert skipped_sheet[0].raw_cells[expected_column] == expected_cell
+    assert skipped_sheet[0].reason.startswith(f"{expected_reason}: raja paddy:")
+
+
+def test_only_ambiguous_sheet_rejects_empty_workbook() -> None:
     data = workbook_bytes("Income", [
         ["Date", "Description", "Amount", "Value"],
         ["01/09/2026", "Rice sale", "10.00", "10.00"],
     ])
     with pytest.raises(ParseError) as error:
         parse_workbook(data)
-    assert error.value.code == "ambiguous_columns"
+    assert error.value.code == "no_transactions"

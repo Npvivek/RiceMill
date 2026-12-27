@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import {
   AlertTriangle,
   ArrowLeft,
@@ -13,26 +13,21 @@ import {
   FileSpreadsheet,
   HardDriveDownload,
   LoaderCircle,
-  RefreshCw,
   Trash2,
-  UploadCloud,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { analyzeWorkbook, type WorkbookAnalysis, type WorkbookSheet } from "@/lib/excel-analysis";
+import type { WorkbookAnalysis } from "@/lib/excel-analysis";
 import {
   deserializeAnalysis,
-  hashWorkbook,
   REPORT_SUMMARY_COLUMNS,
-  serializeAnalysis,
   type ReportSummary,
   type SavedReport,
 } from "@/lib/reports";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 
-const MAX_FILE_SIZE = 20 * 1024 * 1024;
 const REPORTS_PAGE_SIZE = 20;
 
 const money = new Intl.NumberFormat("en-IN", {
@@ -147,14 +142,14 @@ function SavedReports({
             <Database className="h-4 w-4" /> Report archive
           </div>
           <div className="mt-2 flex flex-wrap items-center gap-3">
-            <h1 className="text-3xl font-bold tracking-tight text-foreground">Saved reports</h1>
+            <h1 className="text-3xl font-bold tracking-tight text-foreground">Saved browser reports</h1>
             {!loading && !error && (
               <span className="rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-800 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-300">
                 {count.format(reports.length)} {reports.length === 1 ? "report" : "reports"}
               </span>
             )}
           </div>
-          <p className="mt-2 text-sm text-muted-foreground">Open, download, back up or remove your saved analyses.</p>
+          <p className="mt-2 text-sm text-muted-foreground">Open or back up reports from the earlier browser analysis. New workbooks go through Workbook imports.</p>
         </div>
         {reports.length > 0 && (
           <Button variant="outline" size="sm" onClick={onExport} className="gap-2 self-start">
@@ -182,7 +177,7 @@ function SavedReports({
               <Clock3 className="h-5 w-5" />
             </div>
             <p className="mt-4 text-sm font-semibold text-foreground">No saved reports yet</p>
-            <p className="mt-1 text-xs text-muted-foreground">Your first Excel analysis will be saved here automatically.</p>
+            <p className="mt-1 text-xs text-muted-foreground">New workbooks belong in Workbook imports.</p>
           </CardContent>
         ) : (
           <div className="divide-y divide-border">
@@ -231,111 +226,12 @@ function SavedReports({
   );
 }
 
-function EmptyAnalyzer({
-  busy,
-  dragging,
-  error,
-  onFile,
-  onDragging,
-}: {
-  busy: boolean;
-  dragging: boolean;
-  error: string | null;
-  onFile: (file: File) => void;
-  onDragging: (value: boolean) => void;
-}) {
-  const inputRef = useRef<HTMLInputElement>(null);
-
-  return (
-    <div className="mx-auto max-w-4xl space-y-7">
-      <div className="max-w-xl">
-        <h1 className="text-3xl font-bold tracking-tight text-foreground">Excel analysis</h1>
-        <p className="mt-2 text-sm leading-6 text-muted-foreground">
-          Upload an .xlsx workbook to create a complete financial report.
-        </p>
-      </div>
-
-      <Card className="overflow-hidden border-border bg-card shadow-sm">
-        <CardContent className="p-3 sm:p-4">
-          <label
-            htmlFor="workbook-upload"
-            tabIndex={busy ? -1 : 0}
-            aria-disabled={busy}
-            onKeyDown={(event) => {
-              if (!busy && (event.key === "Enter" || event.key === " ")) {
-                event.preventDefault();
-                inputRef.current?.click();
-              }
-            }}
-            onDragEnter={(event) => {
-              event.preventDefault();
-              onDragging(true);
-            }}
-            onDragOver={(event) => event.preventDefault()}
-            onDragLeave={(event) => {
-              event.preventDefault();
-              if (event.currentTarget === event.target) onDragging(false);
-            }}
-            onDrop={(event) => {
-              event.preventDefault();
-              onDragging(false);
-              const file = event.dataTransfer.files[0];
-              if (file) onFile(file);
-            }}
-            className={`group flex min-h-64 w-full flex-col items-center justify-center rounded-2xl border border-dashed px-5 py-10 text-center transition-all ${
-              dragging
-                ? "border-amber-500 bg-amber-50 dark:bg-amber-950/30"
-                : "border-amber-300/80 bg-amber-50/35 hover:border-amber-500 hover:bg-amber-50/60 dark:border-amber-900/80 dark:bg-amber-950/10 dark:hover:border-amber-700 dark:hover:bg-amber-950/20"
-            } ${busy ? "cursor-wait" : "cursor-pointer"}`}
-          >
-            <input
-              ref={inputRef}
-              id="workbook-upload"
-              type="file"
-              disabled={busy}
-              accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-              className="sr-only"
-              onChange={(event) => {
-                const file = event.target.files?.[0];
-                if (file) onFile(file);
-                event.currentTarget.value = "";
-              }}
-            />
-            <div className="mb-5 flex h-14 w-14 items-center justify-center rounded-2xl bg-amber-100 text-amber-700 transition-transform group-hover:-translate-y-0.5 dark:bg-amber-900/50 dark:text-amber-300">
-              {busy ? <LoaderCircle className="h-7 w-7 animate-spin" /> : <UploadCloud className="h-7 w-7" />}
-            </div>
-            <p className="text-lg font-semibold text-foreground">{busy ? "Reading every worksheet…" : "Drop your Excel file here"}</p>
-            <p className="mt-1 text-sm text-muted-foreground">or click to choose a .xlsx file, up to 20 MB</p>
-            {!busy && (
-              <span className="mt-5 rounded-lg bg-amber-600 px-4 py-2 text-sm font-semibold text-white shadow-sm group-hover:bg-amber-700">
-                Choose workbook
-              </span>
-            )}
-          </label>
-        </CardContent>
-      </Card>
-
-      {error && (
-        <div className="flex items-start gap-3 rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800 dark:border-rose-900 dark:bg-rose-950/30 dark:text-rose-200">
-          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-          <p>{error}</p>
-        </div>
-      )}
-
-    </div>
-  );
-}
-
 function AnalysisReport({
   analysis,
   onReset,
-  saveState,
-  returnToReports = false,
 }: {
   analysis: WorkbookAnalysis;
   onReset: () => void;
-  saveState: "saving" | "saved" | "error" | null;
-  returnToReports?: boolean;
 }) {
   const [pdfBusy, setPdfBusy] = useState(false);
   const [pdfError, setPdfError] = useState<string | null>(null);
@@ -400,16 +296,8 @@ function AnalysisReport({
             <span>{analysis.sheetCount} sheets</span>
             <span aria-hidden="true">·</span>
             <span>{count.format(analysis.sourceRows)} populated rows</span>
-            <span
-              aria-live="polite"
-              className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-semibold ${
-                saveState === "error"
-                  ? "bg-rose-100 text-rose-700 dark:bg-rose-950/50 dark:text-rose-300"
-                  : "bg-emerald-100 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300"
-              }`}
-            >
-              {saveState === "saving" && <LoaderCircle className="h-3 w-3 animate-spin" />}
-              {saveState === "saving" ? "Saving" : saveState === "error" ? "Not saved" : saveState === "saved" ? "Saved" : "Ready"}
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300">
+              Saved
             </span>
           </div>
         </div>
@@ -419,18 +307,11 @@ function AnalysisReport({
             {pdfBusy ? "Preparing PDF..." : "Download PDF"}
           </Button>
           <Button variant="outline" onClick={onReset} className="gap-2">
-            {returnToReports ? <ArrowLeft className="h-4 w-4" /> : <RefreshCw className="h-4 w-4" />}
-            {returnToReports ? "Back to saved reports" : "Analyze another file"}
+            <ArrowLeft className="h-4 w-4" />
+            Back to saved reports
           </Button>
         </div>
       </div>
-
-      {saveState === "error" && (
-        <div className="flex items-start gap-3 rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800 dark:border-rose-900 dark:bg-rose-950/30 dark:text-rose-200">
-          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-          <p>The report is ready but was not saved. Download the PDF before leaving this page.</p>
-        </div>
-      )}
 
       {pdfError && (
         <div className="flex items-start gap-3 rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800 dark:border-rose-900 dark:bg-rose-950/30 dark:text-rose-200">
@@ -713,12 +594,8 @@ function AnalysisReport({
   );
 }
 
-export function WorkbookDashboard({ view }: { view: "analyzer" | "reports" }) {
+export function WorkbookDashboard() {
   const [analysis, setAnalysis] = useState<WorkbookAnalysis | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [dragging, setDragging] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [saveState, setSaveState] = useState<"saving" | "saved" | "error" | null>(null);
   const [reports, setReports] = useState<ReportSummary[]>([]);
   const [reportsLoading, setReportsLoading] = useState(true);
   const [reportsError, setReportsError] = useState<string | null>(null);
@@ -789,51 +666,11 @@ export function WorkbookDashboard({ view }: { view: "analyzer" | "reports" }) {
     return data as unknown as SavedReport;
   }
 
-  async function saveReport(file: File, result: WorkbookAnalysis) {
-    const supabase = createSupabaseBrowserClient();
-    const {
-      data: { user },
-      error: userError,
-    } = await supabase.auth.getUser();
-    if (userError || !user) throw userError ?? new Error("Not authenticated");
-
-    const fileHash = await hashWorkbook(file);
-    const serialized = serializeAnalysis(result);
-    const payload = {
-      user_id: user.id,
-      file_name: result.fileName,
-      file_size: file.size,
-      file_hash: fileHash,
-      analyzed_at: new Date().toISOString(),
-      date_from: serialized.dateFrom?.slice(0, 10) ?? null,
-      date_to: serialized.dateTo?.slice(0, 10) ?? null,
-      income: result.income,
-      expenses: result.expenses,
-      net: result.net,
-      transaction_count: result.transactionCount,
-      sheet_count: result.sheetCount,
-      source_rows: result.sourceRows,
-      parser_version: "1",
-      analysis: serialized,
-    };
-
-    const { data, error: saveError } = await supabase
-      .from("reports")
-      .upsert(payload, { onConflict: "user_id,file_hash" })
-      .select(REPORT_SUMMARY_COLUMNS)
-      .single();
-
-    if (saveError || !data) throw saveError ?? new Error("Report was not saved");
-    const summary = data as unknown as ReportSummary;
-    setReports((current) => [summary, ...current.filter((report) => report.id !== summary.id)]);
-  }
-
   async function openReport(id: string) {
     setReportActionId(id);
     try {
       const report = await fetchSavedReport(id);
       setAnalysis(deserializeAnalysis(report.analysis));
-      setSaveState("saved");
       window.scrollTo({ top: 0, behavior: "smooth" });
     } catch (reason) {
       console.error(reason);
@@ -898,82 +735,28 @@ export function WorkbookDashboard({ view }: { view: "analyzer" | "reports" }) {
     }
   }
 
-  async function handleFile(file: File) {
-    setError(null);
-    setAnalysis(null);
-    setSaveState(null);
-
-    if (!file.name.toLowerCase().endsWith(".xlsx")) {
-      setError("Please choose an .xlsx Excel workbook. Older .xls files should be saved as .xlsx first.");
-      return;
-    }
-    if (file.size > MAX_FILE_SIZE) {
-      setError("This workbook is larger than 20 MB. Split it into a smaller file before analyzing it.");
-      return;
-    }
-
-    setBusy(true);
-    try {
-      const { default: readExcelFile } = await import("read-excel-file/browser");
-      const sheets = await readExcelFile(file);
-      const result = analyzeWorkbook(file.name, sheets as unknown as WorkbookSheet[]);
-      setAnalysis(result);
-      setSaveState("saving");
-
-      try {
-        await saveReport(file, result);
-        setSaveState("saved");
-      } catch (saveReason) {
-        console.error(saveReason);
-        setSaveState("error");
-      }
-    } catch (reason) {
-      console.error(reason);
-      setError("I could not read this workbook. Make sure it is a valid, unencrypted .xlsx file and try again.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
   if (analysis) {
     return (
       <AnalysisReport
         analysis={analysis}
-        saveState={saveState}
-        returnToReports={view === "reports"}
-        onReset={() => {
-          setAnalysis(null);
-          setSaveState(null);
-        }}
-      />
-    );
-  }
-
-  if (view === "reports") {
-    return (
-      <SavedReports
-        reports={reports}
-        loading={reportsLoading}
-        error={reportsError}
-        actionId={reportActionId}
-        onOpen={openReport}
-        onDownload={downloadSavedPdf}
-        onDelete={deleteSavedReport}
-        onExport={exportReportBackup}
-        hasMore={hasMoreReports}
-        loadingMore={loadingMoreReports}
-        onLoadMore={loadMoreReports}
+        onReset={() => setAnalysis(null)}
       />
     );
   }
 
   return (
-    <EmptyAnalyzer
-      busy={busy}
-      dragging={dragging}
-      error={error}
-      onFile={handleFile}
-      onDragging={setDragging}
+    <SavedReports
+      reports={reports}
+      loading={reportsLoading}
+      error={reportsError}
+      actionId={reportActionId}
+      onOpen={openReport}
+      onDownload={downloadSavedPdf}
+      onDelete={deleteSavedReport}
+      onExport={exportReportBackup}
+      hasMore={hasMoreReports}
+      loadingMore={loadingMoreReports}
+      onLoadMore={loadMoreReports}
     />
   );
 }

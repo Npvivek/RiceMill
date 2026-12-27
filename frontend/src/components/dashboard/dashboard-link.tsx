@@ -2,7 +2,7 @@
 
 import Link, { useLinkStatus } from "next/link";
 import { LoaderCircle } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
@@ -29,16 +29,6 @@ export function DashboardLink() {
   const [requested, setRequested] = useState(false);
   const [delayed, setDelayed] = useState(false);
   const [retry, setRetry] = useState(false);
-  const requestId = useRef<string | null>(null);
-  const clickStartedAt = useRef<number | null>(null);
-
-  useEffect(() => {
-    if (!requested || !requestId.current || clickStartedAt.current === null) return;
-    console.info("[performance] dashboard-link-feedback", {
-      requestId: requestId.current,
-      clickToFeedbackMs: Math.round(performance.now() - clickStartedAt.current),
-    });
-  }, [requested]);
 
   useEffect(() => {
     if (!requested) return;
@@ -57,7 +47,7 @@ export function DashboardLink() {
 
   return (
     <Link
-      href="/dashboard"
+      href="/import"
       aria-busy={requested || undefined}
       className={cn(
         buttonVariants({ variant: "outline", size: "sm" }),
@@ -70,11 +60,6 @@ export function DashboardLink() {
           event.preventDefault();
           return;
         }
-        const startedAt = performance.timeOrigin + performance.now();
-        const id = crypto.randomUUID();
-        requestId.current = id;
-        clickStartedAt.current = performance.now();
-        sessionStorage.setItem("rice-mill:dashboard-navigation", JSON.stringify({ id, startedAt }));
         setRequested(true);
         setDelayed(false);
         setRetry(false);

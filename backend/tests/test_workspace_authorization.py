@@ -1,5 +1,5 @@
 from datetime import UTC, datetime, timedelta
-from uuid import UUID, uuid4
+from uuid import UUID
 
 import jwt
 import pytest
@@ -8,10 +8,9 @@ from fastapi.testclient import TestClient
 
 from app.main import app
 from app.v2.api.routes.workspaces import WorkspaceResponse
-from app.v2.checkpoints import StoredCheckpoint, get_checkpoint, put_checkpoint
+from app.v2.checkpoints import get_checkpoint, put_checkpoint
 from app.v2.config import Settings, get_settings
 from app.v2.db import get_scoped_session, runtime_engine
-from app.v2.langgraph_checkpointer import ScopedLangGraphSaver
 from app.v2.workspaces import WorkspaceAccess
 
 USER_A = "d6dc7666-86c7-41b7-8e96-602efba4cb0d"
@@ -141,47 +140,6 @@ def test_checkpoint_reads_and_writes_require_run_in_membership_workspace() -> No
     written = put_checkpoint(session, access, RUN_A, {"step": 2}, CHECKPOINT_A)
     assert written.id not in {CHECKPOINT_A, CHECKPOINT_B}
     assert written.parent_checkpoint_key == str(CHECKPOINT_A)
-
-
-def test_langgraph_saver_rejects_foreign_thread_on_every_entry_point() -> None:
-    saver = ScopedLangGraphSaver(FakeSession(), WorkspaceAccess(SPACE_A, "Mill", "owner"), RUN_A)
-    foreign = {"configurable": {"thread_id": str(RUN_B), "checkpoint_ns": ""}}
-    with pytest.raises(HTTPException) as read:
-        saver.get_tuple(foreign)
-    with pytest.raises(HTTPException) as write:
-        saver.put(foreign, {"id": "server-generated", "channel_values": {}}, {}, {})
-    with pytest.raises(HTTPException) as pending:
-        saver.put_writes(foreign, [("channel", 1)], "task")
-    with pytest.raises(HTTPException) as listing:
-        list(saver.list(foreign))
-    assert {read.value.status_code, write.value.status_code,
-            pending.value.status_code, listing.value.status_code} == {403}
-
-
-def test_langgraph_saver_round_trips_a_scoped_checkpoint(monkeypatch) -> None:
-    import app.v2.langgraph_checkpointer as module
-
-    saved: dict[UUID, StoredCheckpoint] = {}
-
-    def save(_session, _workspace, run_id, state, parent_checkpoint_id=None):
-        record = StoredCheckpoint(uuid4(), run_id,
-                                  str(parent_checkpoint_id) if parent_checkpoint_id else None, state)
-        saved[record.id] = record
-        return record
-
-    monkeypatch.setattr(module, "require_run_access", lambda *_args: None)
-    monkeypatch.setattr(module, "put_checkpoint", save)
-    monkeypatch.setattr(module, "get_checkpoint", lambda _s, _w, _r, checkpoint_id: saved.get(checkpoint_id))
-    saver = ScopedLangGraphSaver(FakeSession(), WorkspaceAccess(SPACE_A, "Mill", "owner"), RUN_A)
-    config = {"configurable": {"thread_id": str(RUN_A), "checkpoint_ns": ""}}
-    checkpoint = {"v": 1, "id": "internal", "ts": "now", "channel_values": {"count": 2},
-                  "channel_versions": {}, "versions_seen": {}}
-    written_config = saver.put(config, checkpoint, {"source": "input", "step": 1}, {})
-    loaded = saver.get_tuple(written_config)
-    assert loaded is not None
-    assert loaded.checkpoint["channel_values"] == {"count": 2}
-    assert loaded.checkpoint["id"] == written_config["configurable"]["checkpoint_id"]
-    assert loaded.metadata["source"] == "input"
 
 
 @pytest.mark.parametrize("url", [

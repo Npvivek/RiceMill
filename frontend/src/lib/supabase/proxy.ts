@@ -27,14 +27,18 @@ export async function refreshSupabaseSession(request: NextRequest) {
     },
   });
 
-  const authStartedAt = performance.now();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  console.info("[performance] supabase-auth-verification", {
-    path: pathname,
-    durationMs: Math.round(performance.now() - authStartedAt),
-  });
+  let user = null;
+  let authUnavailable = false;
+  try {
+    const { data, error } = await supabase.auth.getUser();
+    if (error && (error.name === "AuthRetryableFetchError" || error.status === 0 || (error.status ?? 0) >= 500)) {
+      authUnavailable = true;
+    } else {
+      user = data.user;
+    }
+  } catch {
+    authUnavailable = true;
+  }
 
   const requestHeaders = new Headers(request.headers);
   requestHeaders.delete("x-rice-mill-user-id");
@@ -52,11 +56,14 @@ export async function refreshSupabaseSession(request: NextRequest) {
   if ((pathname.startsWith("/dashboard") || pathname === "/import") && !user) {
     const loginUrl = new URL("/login", request.url);
     loginUrl.searchParams.set("next", pathname);
+    if (authUnavailable) {
+      loginUrl.searchParams.set("error", "service-unavailable");
+    }
     return finalize(NextResponse.redirect(loginUrl));
   }
 
   if (pathname === "/login" && user) {
-    return finalize(NextResponse.redirect(new URL("/dashboard", request.url)));
+    return finalize(NextResponse.redirect(new URL("/import", request.url)));
   }
 
   return finalize(NextResponse.next({ request: { headers: requestHeaders } }));
