@@ -10,6 +10,7 @@ from uuid import UUID
 
 Direction = Literal["income", "expense"]
 ImportStatus = Literal["staged", "committed", "failed"]
+ValueSource = Literal["literal", "formula_evaluated", "formula_cached"]
 RawCell = str | int | bool | None
 
 
@@ -23,6 +24,7 @@ class ParsedRow:
     direction: Direction
     amount: Decimal
     category: str
+    value_source: ValueSource = "literal"
 
 
 @dataclass(frozen=True)
@@ -98,6 +100,14 @@ class TransactionRecord:
     direction: Direction
     amount: Decimal
     category: str
+    value_source: ValueSource = "literal"
+
+
+@dataclass(frozen=True)
+class ExcludedSummaryItem:
+    sheet_name: str
+    reason: str
+    count: int
 
 
 @dataclass(frozen=True)
@@ -108,3 +118,4 @@ class ImportDetail:
     page_size: int
     total: int
     dataset_version_id: UUID | None = None
+    excluded_summary: tuple[ExcludedSummaryItem, ...] = ()

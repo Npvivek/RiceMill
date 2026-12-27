@@ -15,15 +15,16 @@ from psycopg.rows import dict_row
 from sqlalchemy import text
 from sqlalchemy.engine import Engine, make_url
 
-from app.v2.ai.chat_graph import ToolDispatcher, run_turn
-from app.v2.ai.openrouter import OpenRouterClient, ProviderRejected
+from app.v2.ai.chat_graph import ToolDispatcher, TurnResult, run_turn
+from app.v2.ai.openrouter import MODEL as DEFAULT_MODEL, OpenRouterClient, ProviderRejected
 from app.v2.ai.service import AnalysisFailure, PostgresAnalysisRepository
 from app.v2.ai.tools import AnalysisTools
 
 ANOMALY_PROMPT = (
-    "Inspect exact raw descriptions in the recent transaction sample. Report only evidence-backed "
-    "observations that a person could review, with exact citations. Say when the sample is too small "
-    "or has no defensible anomaly. Do not claim a candidate is an error or calculate totals."
+    "Inspect data quality, unusual amounts, duplicate candidates, and recent raw descriptions. "
+    "Report only evidence-backed observations that a person could review, with exact citations. "
+    "Say when the sample is too small or has no defensible anomaly. "
+    "Do not claim a candidate is an error or calculate totals."
 )
 
 
@@ -51,10 +52,16 @@ def scoped_chat_checkpointer(url: str, subject: UUID) -> Iterator[PostgresSaver]
 
 
 class ConversationService:
-    def __init__(self, engine: Engine, runtime_url: str, api_key: str) -> None:
+    def __init__(self, engine: Engine, runtime_url: str, api_key: str,
+                 model: str = DEFAULT_MODEL) -> None:
         self.repository = PostgresAnalysisRepository(engine)
         self.runtime_url = runtime_url
         self.api_key = api_key
+        self.model = model.strip() or DEFAULT_MODEL
+
+    @property
+    def ai_configured(self) -> bool:
+        return bool(self.api_key)
 
     def _thread(self, user_id: UUID, thread_id: UUID) -> dict[str, Any]:
         with self.repository._session(user_id) as session:
@@ -79,6 +86,19 @@ class ConversationService:
             thread["messages"] = list(reversed([dict(row) for row in rows]))
         return thread
 
+    def list_for_version(self, user_id: UUID, version_id: UUID) -> list[dict[str, Any]]:
+        with self.repository._session(user_id) as session:
+            workspace = self.repository._workspace(session, user_id)
+            self.repository._version(session, workspace.id, version_id)
+            rows = session.execute(text("""
+                select id, dataset_version_id, mode, created_at from public.conversations
+                where workspace_id = :workspace and dataset_version_id = :version
+                  and created_by = :user
+                order by created_at desc, id desc limit 10
+            """), {"workspace": workspace.id, "version": version_id, "user": user_id}).mappings().all()
+            threads = [dict(row) for row in rows]
+        return [self.get(user_id, cast_thread["id"]) for cast_thread in threads]
+
     def create(self, user_id: UUID, version_id: UUID,
                mode: Literal["chat", "anomalies"]) -> dict[str, Any]:
         if not self.api_key:
@@ -86,14 +106,35 @@ class ConversationService:
         with self.repository._session(user_id) as session:
             workspace = self.repository._workspace(session, user_id)
             self.repository._version(session, workspace.id, version_id)
-            thread_id = uuid4()
+            workspace_id = workspace.id
+        thread_id = uuid4()
+        if mode == "anomalies":
+            # Generate before inserting so a rejected provider call never leaves an orphan thread.
+            answer = self._generate(user_id, thread_id, version_id, [{"role": "user", "content": ANOMALY_PROMPT}], mode)
+            with self.repository._session(user_id) as session:
+                session.execute(text("""
+                    insert into public.conversations (id, workspace_id, dataset_version_id, created_by, mode)
+                    values (:thread, :workspace, :version, :user, :mode)
+                """), {"thread": thread_id, "workspace": workspace_id, "version": version_id,
+                       "user": user_id, "mode": mode})
+                session.execute(text("""
+                    insert into public.conversation_messages (conversation_id, author_type, content)
+                    values (:thread, 'user', :content)
+                """), {"thread": thread_id, "content": ANOMALY_PROMPT})
+                session.execute(text("""
+                    insert into public.conversation_messages
+                      (conversation_id, author_type, content, segments, response_kind)
+                    values (:thread, 'assistant', :content, cast(:segments as jsonb), :kind)
+                """), {"thread": thread_id, "content": answer.content,
+                       "segments": json.dumps([asdict(item) for item in answer.segments]),
+                       "kind": answer.kind})
+            return self.get(user_id, thread_id)
+        with self.repository._session(user_id) as session:
             session.execute(text("""
                 insert into public.conversations (id, workspace_id, dataset_version_id, created_by, mode)
                 values (:thread, :workspace, :version, :user, :mode)
-            """), {"thread": thread_id, "workspace": workspace.id, "version": version_id,
+            """), {"thread": thread_id, "workspace": workspace_id, "version": version_id,
                    "user": user_id, "mode": mode})
-        if mode == "anomalies":
-            self._answer(user_id, thread_id, version_id, ANOMALY_PROMPT, mode)
         return self.get(user_id, thread_id)
 
     def post(self, user_id: UUID, thread_id: UUID, content: str) -> dict[str, Any]:
@@ -103,28 +144,31 @@ class ConversationService:
         self._answer(user_id, thread_id, thread["dataset_version_id"], content, "chat")
         return self.get(user_id, thread_id)
 
-    def _answer(self, user_id: UUID, thread_id: UUID, version_id: UUID, content: str,
-                mode: Literal["chat", "anomalies"]) -> None:
+    def _generate(self, user_id: UUID, thread_id: UUID, version_id: UUID,
+                  history: list[dict[str, str]], mode: Literal["chat", "anomalies"]) -> TurnResult:
+        if not self.api_key:
+            raise ConversationFailure("ai_not_configured", "AI provider is not configured.", 503)
         tools = AnalysisTools(self.repository, user_id)
         dispatcher = ToolDispatcher(tools, version_id)
+        try:
+            with OpenRouterClient(self.api_key, model=self.model) as model:
+                if mode == "chat":
+                    with scoped_chat_checkpointer(self.runtime_url, user_id) as saver:
+                        return run_turn(mode=mode, history=history, dispatcher=dispatcher,
+                                        model=model, checkpointer=saver, thread_id=thread_id)
+                return run_turn(mode=mode, history=history, dispatcher=dispatcher, model=model)
+        except ProviderRejected as error:
+            raise ConversationFailure("ai_rejected", str(error), 503) from error
+
+    def _answer(self, user_id: UUID, thread_id: UUID, version_id: UUID, content: str,
+                mode: Literal["chat", "anomalies"]) -> None:
         if mode == "chat":
             previous = self.get(user_id, thread_id)["messages"]
             history = [{"role": row["author_type"], "content": row["content"]}
                        for row in previous[-10:]] + [{"role": "user", "content": content}]
         else:
             history = [{"role": "user", "content": content}]
-        if not self.api_key:
-            raise ConversationFailure("ai_not_configured", "AI provider is not configured.", 503)
-        try:
-            with OpenRouterClient(self.api_key) as model:
-                if mode == "chat":
-                    with scoped_chat_checkpointer(self.runtime_url, user_id) as saver:
-                        answer = run_turn(mode=mode, history=history, dispatcher=dispatcher,
-                                          model=model, checkpointer=saver, thread_id=thread_id)
-                else:
-                    answer = run_turn(mode=mode, history=history, dispatcher=dispatcher, model=model)
-        except ProviderRejected as error:
-            raise ConversationFailure("ai_rejected", "AI response was unavailable. Retry later.", 503) from error
+        answer = self._generate(user_id, thread_id, version_id, history, mode)
         with self.repository._session(user_id) as session:
             workspace = self.repository._workspace(session, user_id)
             owned = session.execute(text("""

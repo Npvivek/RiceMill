@@ -5,7 +5,7 @@ from typing import Literal
 from uuid import UUID
 
 import psycopg
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -58,6 +58,11 @@ class ConversationResponse(BaseModel):
     fallback_findings: list[StaticFindingResponse] = Field(default_factory=list)
 
 
+class ConversationListResponse(BaseModel):
+    items: list[ConversationResponse]
+    ai_configured: bool
+
+
 def get_conversation_service(settings: Settings = Depends(get_settings)) -> ConversationService:
     if not settings.runtime_database_url:
         raise HTTPException(status_code=503, detail="Conversation database is not configured.")
@@ -65,7 +70,8 @@ def get_conversation_service(settings: Settings = Depends(get_settings)) -> Conv
         engine = runtime_engine(settings.runtime_database_url, settings.app_environment)
     except ValueError as error:
         raise HTTPException(status_code=503, detail="Conversation database configuration is invalid.") from error
-    return ConversationService(engine, settings.runtime_database_url, settings.openrouter_api_key)
+    return ConversationService(engine, settings.runtime_database_url, settings.openrouter_api_key,
+                               settings.openrouter_model)
 
 
 def _response(service: ConversationService, user_id: UUID, record: dict) -> ConversationResponse:
@@ -77,6 +83,25 @@ def _response(service: ConversationService, user_id: UUID, record: dict) -> Conv
 def _raise(error: ConversationFailure | AnalysisFailure) -> HTTPException:
     return HTTPException(status_code=error.status_code,
                          detail={"code": error.code, "message": error.message})
+
+
+@router.get("/conversations", response_model=ConversationListResponse)
+def list_conversations(
+    dataset_version_id: UUID = Query(...),
+    user: AuthenticatedUser = Depends(get_current_user),
+    service: ConversationService = Depends(get_conversation_service),
+) -> ConversationListResponse:
+    try:
+        subject = UUID(user.id)
+        records = service.list_for_version(subject, dataset_version_id)
+        return ConversationListResponse(
+            items=[_response(service, subject, record) for record in records],
+            ai_configured=service.ai_configured,
+        )
+    except (ConversationFailure, AnalysisFailure) as error:
+        raise _raise(error) from error
+    except (SQLAlchemyError, psycopg.Error, OSError) as error:
+        raise HTTPException(status_code=503, detail="Conversations are temporarily unavailable.") from error
 
 
 @router.post("/conversations", response_model=ConversationResponse, status_code=201)

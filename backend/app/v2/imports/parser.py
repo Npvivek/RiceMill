@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import re
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
@@ -12,7 +13,9 @@ from openpyxl import load_workbook  # type: ignore[import-untyped]
 from openpyxl.utils import get_column_letter  # type: ignore[import-untyped]
 from openpyxl.utils.exceptions import InvalidFileException  # type: ignore[import-untyped]
 
-from app.v2.imports.models import Direction, ExcludedRow, ParseError, ParsedRow, ParsedWorkbook, RawCell
+from app.v2.imports.models import (
+    Direction, ExcludedRow, ParseError, ParsedRow, ParsedWorkbook, RawCell, ValueSource,
+)
 
 MAX_COMPRESSED_BYTES = 10_485_760
 MAX_EXPANDED_BYTES = 104_857_600
@@ -30,7 +33,21 @@ DESCRIPTION_HEADERS = (
     "description", "descn", "particulars", "details", "narration", "item", "product",
     "purpose", "party", "supplier", "customer", "name",
 )
+DESCRIPTION_TIERS: tuple[tuple[str, ...], ...] = (
+    ("description", "descn", "particulars", "details", "narration"),
+    ("item", "product", "purpose"),
+    ("party", "supplier", "customer", "name"),
+)
 AMOUNT_HEADERS = ("amount", "amt", "total amount", "value", "revenue", "expense", "total paid", "paid", "advance")
+AMOUNT_TIERS: tuple[tuple[str, ...], ...] = (
+    ("amount", "amt", "total amount", "value", "revenue", "expense"),
+    ("total paid", "paid", "advance"),
+)
+REFERENCE_SHEET_PATTERN = re.compile(r"\b(?:pending|debts?|dues?|balance|stock)\b")
+BREAKDOWN_SHEET_PATTERN = re.compile(r"\b(?:breakup|mixed|reconciliation)\b")
+MAX_FORMULA_LEN = 200
+MAX_FORMULA_NODES = 40
+CACHE_FLOAT_EPSILON = Decimal("0.000001")
 TOTAL_LABELS = {"total", "grand total", "closing balance", "opening balance"}
 MONEY_PATTERN = re.compile(r"^-?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?$")
 
@@ -97,14 +114,108 @@ def _header_index(rows: list[tuple[int, tuple[object, ...]]]) -> int | None:
     return best_index
 
 
-def _column(headers: tuple[object, ...], candidates: tuple[str, ...], sheet: str) -> int | None:
+def _eval_ast(node: ast.AST, counter: list[int]) -> Decimal:
+    counter[0] += 1
+    if counter[0] > MAX_FORMULA_NODES:
+        raise ValueError("Formula too complex")
+    if isinstance(node, ast.Expression):
+        return _eval_ast(node.body, counter)
+    if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)) and not isinstance(node.value, bool):
+        value = Decimal(str(node.value))
+        if not value.is_finite():
+            raise ValueError("Non-finite literal")
+        return value
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.UAdd, ast.USub)):
+        operand = _eval_ast(node.operand, counter)
+        return operand if isinstance(node.op, ast.UAdd) else -operand
+    if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Add, ast.Sub, ast.Mult, ast.Div)):
+        left = _eval_ast(node.left, counter)
+        right = _eval_ast(node.right, counter)
+        if isinstance(node.op, ast.Add):
+            return left + right
+        if isinstance(node.op, ast.Sub):
+            return left - right
+        if isinstance(node.op, ast.Mult):
+            return left * right
+        if right == 0:
+            raise ValueError("Division by zero")
+        return left / right
+    raise ValueError("Unsupported formula syntax")
+
+
+def safe_eval_arithmetic(formula: object) -> Decimal | None:
+    """Safely evaluate literal arithmetic formulas like '=50*16' in exact Decimal."""
+    if not isinstance(formula, str):
+        return None
+    text = formula.strip()
+    if not text.startswith("=") or len(text) > MAX_FORMULA_LEN:
+        return None
+    body = text[1:].strip()
+    if not body or not re.fullmatch(r"[\d\s+\-*/().]+", body):
+        return None
+    try:
+        tree = ast.parse(body, mode="eval")
+        value = _eval_ast(tree, [0])
+        if not value.is_finite():
+            return None
+        rounded = value.quantize(MONEY_UNIT)
+        return rounded if value == rounded else None
+    except (SyntaxError, ValueError, InvalidOperation, ZeroDivisionError, OverflowError):
+        return None
+
+
+def classify_transaction_formula(raw_cells: dict[str, RawCell], amount: Decimal) -> ValueSource:
+    """Derive formula provenance from preserved raw_cells without mutating stored JSON."""
+    has_formula = False
+    for value in raw_cells.values():
+        if isinstance(value, str) and value.strip().startswith("="):
+            has_formula = True
+            evaluated = safe_eval_arithmetic(value)
+            if evaluated is not None and abs(evaluated) == amount:
+                return "formula_evaluated"
+    return "formula_cached" if has_formula else "literal"
+
+
+def _cached_formula_amount(cached_value: object) -> Decimal | None:
+    """Accept only finite numeric cached values within binary-float epsilon of 2 decimals."""
+    if cached_value is None or isinstance(cached_value, bool) or not isinstance(cached_value, (int, float, Decimal)):
+        return None
+    try:
+        amount = Decimal(str(cached_value))
+        if not amount.is_finite():
+            return None
+        rounded = amount.quantize(MONEY_UNIT)
+    except (InvalidOperation, ValueError):
+        return None
+    if isinstance(cached_value, float):
+        return rounded if abs(amount - rounded) <= CACHE_FLOAT_EPSILON else None
+    return rounded if amount == rounded else None
+
+
+def _is_reconciliation_sheet(headers: tuple[object, ...]) -> bool:
+    normalized = [_normalize(value) for value in headers if not _empty(value)]
+    has_balance = any("balance" in header for header in normalized)
+    has_total_paid = any("total paid" in header for header in normalized)
+    return has_balance and has_total_paid
+
+
+def _column(headers: tuple[object, ...], candidates: tuple[str, ...] | tuple[tuple[str, ...], ...],
+            sheet: str) -> int | None:
     normalized = [_normalize(value) for value in headers]
-    exact = [index for index, value in enumerate(normalized) if value and value in candidates]
-    matches = exact or [index for index, value in enumerate(normalized)
-                        if value and any(candidate in value for candidate in candidates)]
-    if len(matches) > 1:
-        raise ParseError("ambiguous_columns", f"{sheet}: multiple columns match {', '.join(candidates[:2])}.")
-    return matches[0] if matches else None
+    tiers: tuple[tuple[str, ...], ...] = (
+        candidates if candidates and isinstance(candidates[0], tuple)
+        else (candidates,)  # type: ignore[assignment]
+    )
+    label = ", ".join(tiers[0][:2])
+    for tier in tiers:
+        exact = [index for index, value in enumerate(normalized) if value and value in tier]
+        matches = exact or [index for index, value in enumerate(normalized)
+                            if value and any(candidate in value for candidate in tier)]
+        if len(matches) > 1:
+            raise ParseError("ambiguous_columns", f"{sheet}: multiple columns match {label}.")
+        if len(matches) == 1:
+            return matches[0]
+    return None
 
 
 def _date(value: object) -> date | None:
@@ -167,18 +278,18 @@ def _amount(value: object, location: str) -> Decimal | None:
 
 def _sheet_kind(name: str, descriptions: list[str]) -> Direction | None:
     sheet = _normalize(name)
-    if re.search(r"pending|debt|due|balance|stock|summary", sheet):
-        return None
-    if re.search(r"breakup|mixed|reconciliation", sheet):
+    if REFERENCE_SHEET_PATTERN.search(sheet) or BREAKDOWN_SHEET_PATTERN.search(sheet):
         return None
     if re.search(r"revenue|income|sales|receipts?", sheet):
         return "income"
     if re.search(r"expense|cost|purchase|advance|payment|paddy|transport", sheet):
         return "expense"
     sample = _normalize(" ".join(descriptions[:120]))
-    expense_words = ("repair", "charges", "petrol", "diesel", "labour", "wages", "advance",
-                     "purchase", "paid", "cost", "emi", "food", "transport")
-    income_words = ("revenue", "sale", "receipt", "received", "weighbridge")
+    expense_words = ("repair", "charges", "petrol", "diesel", "labour", "wages", "salary",
+                     "advance", "purchase", "paid", "cost", "emi", "food", "tea", "transport",
+                     "lorry", "auto", "bill", "rent", "oil", "grease", "motor", "bearing",
+                     "electric", "current", "gunny", "loan", "interest", "maintenance", "freight")
+    income_words = ("revenue", "sale", "sales", "receipt", "received", "weighbridge")
     expense_score = sum(word in sample for word in expense_words)
     income_score = sum(word in sample for word in income_words)
     if expense_score >= 2 and expense_score > income_score:
@@ -213,23 +324,45 @@ def _row_value(row: tuple[object, ...], index: int | None) -> object:
     return row[index] if index is not None and index < len(row) else None
 
 
-def _parse_sheet(name: str, rows: list[tuple[int, tuple[object, ...], frozenset[int]]]
+def _resolve_formula_amount(
+    raw_formula: object, cached_value: object,
+) -> tuple[Decimal | None, ValueSource | None]:
+    evaluated = safe_eval_arithmetic(raw_formula)
+    if evaluated is not None:
+        return evaluated, "formula_evaluated"
+    cached = _cached_formula_amount(cached_value)
+    if cached is not None:
+        return cached, "formula_cached"
+    return None, None
+
+
+def _parse_sheet(name: str, rows: list[tuple[int, tuple[object, ...], frozenset[int]]],
+                 cached_values: dict[tuple[int, int], object] | None = None
                  ) -> tuple[list[ParsedRow], list[ExcludedRow]]:
     included: list[ParsedRow] = []
     excluded: list[ExcludedRow] = []
-    values_only = [(number, values) for number, values, _formulas in rows]
-    header_index = _header_index(values_only)
-    reference_sheet = re.search(r"pending|debt|due|balance|stock|summary", _normalize(name)) is not None
-    if reference_sheet:
+    normalized_name = _normalize(name)
+    if BREAKDOWN_SHEET_PATTERN.search(normalized_name):
+        return [], [ExcludedRow(name, number, _raw_cells(values), "breakdown_reference_sheet")
+                    for number, values, _formulas in rows]
+    if REFERENCE_SHEET_PATTERN.search(normalized_name):
         return [], [ExcludedRow(name, number, _raw_cells(values), "reference_or_summary_sheet")
                     for number, values, _formulas in rows]
+    values_only = [(number, values) for number, values, _formulas in rows]
+    header_index = _header_index(values_only)
     if header_index is None:
+        if "summary" in normalized_name:
+            return [], [ExcludedRow(name, number, _raw_cells(values), "reference_or_summary_sheet")
+                        for number, values, _formulas in rows]
         raise ParseError("missing_header", f"{name}: no transaction header was detected.")
 
     headers = rows[header_index][1]
+    if _is_reconciliation_sheet(headers):
+        return [], [ExcludedRow(name, number, _raw_cells(values), "reconciliation_sheet")
+                    for number, values, _formulas in rows]
     date_column = _column(headers, ("date", "transaction date", "entry date"), name)
-    description_column = _column(headers, DESCRIPTION_HEADERS, name)
-    amount_column = _column(headers, AMOUNT_HEADERS, name)
+    description_column = _column(headers, DESCRIPTION_TIERS, name)
+    amount_column = _column(headers, AMOUNT_TIERS, name)
     debit_column = _column(headers, ("debit",), name)
     credit_column = _column(headers, ("credit",), name)
     if date_column is None or description_column is None:
@@ -246,8 +379,12 @@ def _parse_sheet(name: str, rows: list[tuple[int, tuple[object, ...], frozenset[
                     if not _empty(_row_value(values, description_column))]
     sheet_direction = None if split_amounts else _sheet_kind(name, descriptions)
     if not split_amounts and sheet_direction is None:
+        if "summary" in normalized_name:
+            return [], [ExcludedRow(name, number, _raw_cells(values), "reference_or_summary_sheet")
+                        for number, values, _formulas in rows]
         raise ParseError("ambiguous_direction", f"{name}: income or expense direction is unclear.")
 
+    cache = cached_values or {}
     for number, values, formulas in rows:
         raw = _raw_cells(values)
         if number <= rows[header_index][0]:
@@ -259,27 +396,53 @@ def _parse_sheet(name: str, rows: list[tuple[int, tuple[object, ...], frozenset[
         if any(_normalize(value) in TOTAL_LABELS for value in values[:20] if isinstance(value, str)):
             excluded.append(ExcludedRow(name, number, raw, "total_or_balance"))
             continue
-        critical_columns = {date_column, description_column, amount_column, debit_column, credit_column}
-        if formulas.intersection(index for index in critical_columns if index is not None):
+        if date_column in formulas or description_column in formulas:
             excluded.append(ExcludedRow(name, number, raw, "formula_value"))
             continue
 
         date_value = _row_value(values, date_column)
         parsed_date = _date(date_value)
+        value_source: ValueSource = "literal"
+        direction: Direction = "income"
         try:
             if split_amounts:
                 debit_value = _row_value(values, debit_column)
                 credit_value = _row_value(values, credit_column)
-                debit = _amount(debit_value, location)
-                credit = _amount(credit_value, location)
+                if debit_column in formulas:
+                    debit, debit_source = _resolve_formula_amount(debit_value, cache.get((number, debit_column)))
+                    if debit is None:
+                        excluded.append(ExcludedRow(name, number, raw, "formula_value"))
+                        continue
+                else:
+                    debit, debit_source = _amount(debit_value, location), "literal"
+                if credit_column in formulas:
+                    credit, credit_source = _resolve_formula_amount(credit_value, cache.get((number, credit_column)))
+                    if credit is None:
+                        excluded.append(ExcludedRow(name, number, raw, "formula_value"))
+                        continue
+                else:
+                    credit, credit_source = _amount(credit_value, location), "literal"
                 if debit and credit:
                     excluded.append(ExcludedRow(name, number, raw, "ambiguous_direction"))
                     continue
-                signed_amount = debit if debit else credit if credit else None
-                direction: Direction = "expense" if debit else "income"
+                if debit:
+                    signed_amount, direction, value_source = debit, "expense", debit_source or "literal"
+                elif credit:
+                    signed_amount, direction, value_source = credit, "income", credit_source or "literal"
+                else:
+                    signed_amount, direction = None, "income"
             else:
+                assert amount_column is not None
                 amount_value = _row_value(values, amount_column)
-                signed_amount = _amount(amount_value, location)
+                if amount_column in formulas:
+                    resolved, resolved_source = _resolve_formula_amount(
+                        amount_value, cache.get((number, amount_column)))
+                    if resolved is None:
+                        excluded.append(ExcludedRow(name, number, raw, "formula_value"))
+                        continue
+                    signed_amount, value_source = resolved, resolved_source or "literal"
+                else:
+                    signed_amount = _amount(amount_value, location)
                 direction = sheet_direction or "expense"
         except ParseError as error:
             excluded.append(ExcludedRow(name, number, raw, error.code))
@@ -311,8 +474,38 @@ def _parse_sheet(name: str, rows: list[tuple[int, tuple[object, ...], frozenset[
             direction = "income" if direction == "expense" else "expense"
         amount = abs(signed_amount)
         included.append(ParsedRow(name, number, raw, parsed_date, description,
-                                  direction, amount, _category(description, direction)))
+                                  direction, amount, _category(description, direction), value_source))
     return included, excluded
+
+
+def _load_cached_cells(content: bytes, targets: dict[str, set[tuple[int, int]]]
+                       ) -> dict[str, dict[tuple[int, int], object]]:
+    """Read Excel cached values only for sheets/coordinates containing formula cells."""
+    if not targets:
+        return {}
+    cached_by_sheet: dict[str, dict[tuple[int, int], object]] = {}
+    cached_wb = load_workbook(BytesIO(content), read_only=True, data_only=True, keep_links=False)
+    try:
+        for sheet_name, coords in targets.items():
+            if sheet_name not in cached_wb.sheetnames or not coords:
+                continue
+            by_row: dict[int, set[int]] = {}
+            for row_num, col_idx in coords:
+                by_row.setdefault(row_num, set()).add(col_idx)
+            sheet = cached_wb[sheet_name]
+            found: dict[tuple[int, int], object] = {}
+            max_needed = max(by_row)
+            for row_num, values in enumerate(sheet.iter_rows(max_row=max_needed, values_only=True), start=1):
+                cols = by_row.get(row_num)
+                if not cols:
+                    continue
+                for col_idx in cols:
+                    if col_idx < len(values):
+                        found[(row_num, col_idx)] = values[col_idx]
+            cached_by_sheet[sheet_name] = found
+    finally:
+        cached_wb.close()
+    return cached_by_sheet
 
 
 def parse_workbook(content: bytes) -> ParsedWorkbook:
@@ -325,8 +518,8 @@ def parse_workbook(content: bytes) -> ParsedWorkbook:
     try:
         if len(workbook.worksheets) > MAX_SHEETS:
             raise ParseError("sheet_count", "The workbook has more than 50 sheets.")
-        included: list[ParsedRow] = []
-        excluded: list[ExcludedRow] = []
+        sheet_batches: list[tuple[str, list[tuple[int, tuple[object, ...], frozenset[int]]]]] = []
+        formula_targets: dict[str, set[tuple[int, int]]] = {}
         populated = 0
         for sheet in workbook.worksheets:
             rows: list[tuple[int, tuple[object, ...], frozenset[int]]] = []
@@ -340,15 +533,22 @@ def parse_workbook(content: bytes) -> ParsedWorkbook:
                 if populated > MAX_POPULATED_ROWS:
                     raise ParseError("row_count", "The workbook has more than 100,000 populated rows.")
                 formulas = frozenset(index for index, cell in enumerate(cells) if cell.data_type == "f")
+                if formulas:
+                    formula_targets.setdefault(sheet.title, set()).update(
+                        (number, index) for index in formulas)
                 rows.append((number, values, formulas))
-            if not rows:
-                continue
+            if rows:
+                sheet_batches.append((sheet.title, rows))
+        cached_by_sheet = _load_cached_cells(content, formula_targets)
+        included: list[ParsedRow] = []
+        excluded: list[ExcludedRow] = []
+        for sheet_name, rows in sheet_batches:
             try:
-                parsed, skipped = _parse_sheet(sheet.title, rows)
+                parsed, skipped = _parse_sheet(sheet_name, rows, cached_by_sheet.get(sheet_name))
             except ParseError as error:
                 header_index = _header_index([(number, values) for number, values, _ in rows])
                 number, values, _ = rows[header_index if header_index is not None else 0]
-                excluded.append(ExcludedRow(sheet.title, number, _raw_cells(values),
+                excluded.append(ExcludedRow(sheet_name, number, _raw_cells(values),
                                             f"{error.code}: {error.message}"))
                 continue
             included.extend(parsed)

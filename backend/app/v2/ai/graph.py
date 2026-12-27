@@ -135,15 +135,41 @@ class DeterministicNodes:
             call = self._call(transient, name, {"multiplier": "3"} if name == "find_unusual_entries" else {}, invoke)
             calls.append(call)
             candidates = call["result"]["candidates"]
-            if candidates:
-                first = candidates[0]
-                refs = first.get("source_refs", [first.get("source_ref")])
-                findings.append({"type": "hypothesis", "severity": "review",
-                                 "title": "Possible duplicate entries" if name == "find_duplicate_candidates" else "Unusually large entry",
-                                 "explanation": "The linked entries meet a deterministic review rule; this does not establish an error or cause.",
-                                 "metric_refs": [call["id"]], "source_refs": refs,
-                                 "limitations": call["result"]["limitation"],
-                                 "suggested_check": "Compare the original voucher and bank record."})
+            if name == "find_duplicate_candidates":
+                for item in candidates[:3]:
+                    refs = item.get("source_refs", [])
+                    if refs:
+                        findings.append({"type": "hypothesis", "severity": "review",
+                                         "title": "Possible duplicate entries",
+                                         "explanation": "The linked entries share date, direction, amount, and description; verify they are not entered twice.",
+                                         "metric_refs": [call["id"]], "source_refs": refs[:5],
+                                         "limitations": call["result"]["limitation"],
+                                         "suggested_check": "Compare the original voucher and bank record."})
+            else:
+                for item in candidates[:5]:
+                    ref = item.get("source_ref")
+                    if ref:
+                        findings.append({"type": "hypothesis", "severity": "review",
+                                         "title": "Unusually large entry",
+                                         "explanation": "This entry is well above the typical workbook amount; confirm it is operating cash flow rather than a loan, transfer, or typo.",
+                                         "metric_refs": [call["id"]], "source_refs": [ref],
+                                         "limitations": call["result"]["limitation"],
+                                         "suggested_check": "Compare the original voucher and bank record."})
+        # Deterministic date-span check (catches year typos like 2002 in a 2021-2026 ledger).
+        snapshot = self.tools.reader.load(self.tools.user_id, version)
+        if len(snapshot.rows) >= 5:
+            sorted_years = sorted(row.transaction_date.year for row in snapshot.rows)
+            median_year = sorted_years[len(sorted_years) // 2]
+            outlier_rows = [row for row in snapshot.rows if abs(row.transaction_date.year - median_year) >= 5]
+            if outlier_rows:
+                quality_metric = next(call for call in calls if call["tool_name"] == "get_data_quality")
+                findings.append({"type": "data_quality", "severity": "review",
+                                 "title": "Possible date year typo",
+                                 "explanation": "Linked entries fall far outside the main year span of this workbook.",
+                                 "metric_refs": [quality_metric["id"]],
+                                 "source_refs": [str(row.id) for row in outlier_rows[:5]],
+                                 "limitations": "An unusual year may be a valid older entry rather than a typo.",
+                                 "suggested_check": "Verify the entry dates against the original workbook sheet."})
         return {"investigation_round": 1, "tool_calls": calls, "findings": findings}
 
     def validate_findings(self, state: AnalysisState) -> dict[str, Any]:

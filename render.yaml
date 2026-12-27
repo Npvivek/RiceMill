@@ -27,3 +27,5 @@ services:
         sync: false
       - key: OPENROUTER_API_KEY
         sync: false
+      - key: OPENROUTER_MODEL
+        value: inclusionai/ling-3.0-flash-fin:free

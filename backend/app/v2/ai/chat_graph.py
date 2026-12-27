@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Any, Literal, Protocol, TypedDict
@@ -15,6 +16,8 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from app.v2.ai.citations import CitationError, CitationSegment, validate_citations
 from app.v2.ai.openrouter import ModelReply, ModelToolCall, ProviderUnavailable
 from app.v2.ai.tools import AnalysisInputError, AnalysisTools
+
+logger = logging.getLogger(__name__)
 
 MAX_MODEL_CALLS = 4
 MAX_TOOL_CALLS = 8
@@ -190,9 +193,15 @@ def run_turn(
 
     def agent(state: ChatState) -> dict[str, Any]:
         if mode == "anomalies" and not context.transcript:
-            call = ModelToolCall("seed-transactions", "get_transactions", {"cursor": 0, "limit": 20})
-            context.pending = [call]
-            context.transcript.append({"role": "assistant", "content": None, "tool_calls": [_tool_request(call)]})
+            calls = [
+                ModelToolCall("seed-transactions", "get_transactions", {"cursor": 0, "limit": 10}),
+                ModelToolCall("seed-quality", "get_data_quality", {}),
+                ModelToolCall("seed-unusual", "find_unusual_entries", {"multiplier": "3"}),
+                ModelToolCall("seed-duplicates", "find_duplicate_candidates", {}),
+            ]
+            context.pending = calls
+            context.transcript.append({"role": "assistant", "content": None,
+                                       "tool_calls": [_tool_request(call) for call in calls]})
             return {"phase": "tools"}
         if context.model_calls >= MAX_MODEL_CALLS:
             context.outcome = "abstained"
@@ -246,7 +255,8 @@ def run_turn(
             try:
                 context.segments = validate_citations(context.draft, context.evidence)
                 context.answer = context.draft
-            except CitationError:
+            except CitationError as error:
+                logger.warning("ai_validation_abstained reason=%s mode=%s", error.reason, mode)
                 context.outcome = "abstained"
                 context.answer = ABSTAIN_TEXT
         if not context.segments:

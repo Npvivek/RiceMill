@@ -231,6 +231,27 @@
         "title": "CitationSegmentResponse",
         "type": "object"
       },
+      "ConversationListResponse": {
+        "properties": {
+          "ai_configured": {
+            "title": "Ai Configured",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ConversationResponse"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items",
+          "ai_configured"
+        ],
+        "title": "ConversationListResponse",
+        "type": "object"
+      },
       "ConversationMessageResponse": {
         "properties": {
           "author_type": {
@@ -382,6 +403,29 @@
         "title": "CurrentUserResponse",
         "type": "object"
       },
+      "ExcludedSummaryItemResponse": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "sheet_name": {
+            "title": "Sheet Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sheet_name",
+          "reason",
+          "count"
+        ],
+        "title": "ExcludedSummaryItemResponse",
+        "type": "object"
+      },
       "FindingResponse": {
         "properties": {
           "explanation": {
@@ -493,6 +537,14 @@
               }
             ],
             "title": "Dataset Version Id"
+          },
+          "excluded_summary": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ExcludedSummaryItemResponse"
+            },
+            "title": "Excluded Summary",
+            "type": "array"
           },
           "import_record": {
             "$ref": "#/components/schemas/ImportSummaryResponse"
@@ -773,6 +825,11 @@
           "transaction_date": {
             "format": "date",
             "title": "Transaction Date",
+            "type": "string"
+          },
+          "value_source": {
+            "default": "literal",
+            "title": "Value Source",
             "type": "string"
           }
         },
@@ -1110,6 +1167,52 @@
       }
     },
     "/v2/conversations": {
+      "get": {
+        "operationId": "list_conversations_v2_conversations_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "dataset_version_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Dataset Version Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Conversations",
+        "tags": [
+          "conversations"
+        ]
+      },
       "post": {
         "operationId": "create_conversation_v2_conversations_post",
         "requestBody": {

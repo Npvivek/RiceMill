@@ -43,6 +43,25 @@ def test_anomaly_mode_forces_raw_row_read_then_validates_description() -> None:
     assert result.segments[1].source_ref is not None
 
 
+def test_anomaly_mode_seeds_quality_unusual_and_duplicates() -> None:
+    seen_tools: list[str] = []
+
+    class CapturingModel:
+        def complete(self, messages, tools, tool_choice):
+            import json
+            for msg in messages:
+                if msg.get("role") == "tool":
+                    seen_tools.append(msg["tool_call_id"])
+            payload = json.loads(next(m["content"] for m in messages if m.get("tool_call_id") == "seed-quality"))
+            count = str(payload["result"]["transaction_count"])
+            return ModelReply(f'Count: <cite ref="T2.transaction_count">{count}</cite>.', ())
+
+    result = run_turn(mode="anomalies", history=[{"role": "user", "content": "Inspect"}],
+                      dispatcher=dispatcher(), model=CapturingModel())
+    assert result.kind == "normal"
+    assert seen_tools == ["seed-transactions", "seed-quality", "seed-unusual", "seed-duplicates"]
+
+
 def test_uncited_math_abstains_without_persisting_draft() -> None:
     model = ScriptedModel([
         ModelReply("", (ModelToolCall("a", "get_data_quality", {}),)),

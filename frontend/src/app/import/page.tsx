@@ -16,8 +16,68 @@ type Phase = "idle" | "uploading" | "parsing" | "backend-cold" | "success" | "er
 
 const MAX_FILE_BYTES = 10_485_760;
 
+const inrFormatter = new Intl.NumberFormat("en-IN", {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+
+function toPaise(value: string): bigint | null {
+  const match = /^(-)?(\d+)(?:\.(\d{1,2}))?$/.exec(value.trim());
+  if (!match) return null;
+  const sign = match[1] ? BigInt(-1) : BigInt(1);
+  const rupees = BigInt(match[2]);
+  const paise = BigInt((match[3] ?? "").padEnd(2, "0"));
+  return sign * (rupees * BigInt(100) + paise);
+}
+
+function formatPaise(paise: bigint): string {
+  const zero = BigInt(0);
+  const hundred = BigInt(100);
+  const negative = paise < zero;
+  const abs = negative ? -paise : paise;
+  const whole = abs / hundred;
+  const frac = (abs % hundred).toString().padStart(2, "0");
+  const formattedWhole = new Intl.NumberFormat("en-IN").format(whole);
+  return `${negative ? "-" : ""}₹${formattedWhole}.${frac}`;
+}
+
 function money(value: string): string {
-  return `₹${value}`;
+  const paise = toPaise(value);
+  if (paise !== null) return formatPaise(paise);
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? `₹${inrFormatter.format(parsed)}` : `₹${value}`;
+}
+
+function netCashFlow(income: string, expense: string): string {
+  const inc = toPaise(income);
+  const exp = toPaise(expense);
+  if (inc === null || exp === null) return "—";
+  return formatPaise(inc - exp);
+}
+
+const EXCLUSION_LABELS: Record<string, string> = {
+  reference_or_summary_sheet: "Reference / summary sheet",
+  breakdown_reference_sheet: "Breakdown sheet (excluded to avoid double-counting)",
+  reconciliation_sheet: "Payable reconciliation sheet (bills & partial payments)",
+  header_or_prelude: "Header or title row",
+  total_or_balance: "Total / balance row",
+  formula_value: "Unresolved formula",
+  missing_amount: "Missing amount",
+  zero_amount: "Zero amount",
+  invalid_date: "Invalid or missing date",
+  invalid_transaction: "Incomplete or unreadable entry",
+  missing_description: "Missing description",
+  description_length: "Description too long",
+  ambiguous_direction: "Unclear debit/credit direction",
+  non_transaction: "Notes / non-transaction row",
+  amount_precision: "More than two decimal places",
+  invalid_amount: "Unreadable amount",
+};
+
+function exclusionLabel(reason: string): string {
+  if (EXCLUSION_LABELS[reason]) return EXCLUSION_LABELS[reason];
+  const prefix = reason.split(":", 1)[0];
+  return EXCLUSION_LABELS[prefix] ?? reason.replaceAll("_", " ");
 }
 
 function errorMessage(error: unknown): string {
@@ -184,12 +244,28 @@ export default function ImportPage() {
               <p className="text-sm">{detail.import_record.file_name} · {detail.import_record.status} · {detail.total} transactions</p>
               {detail.import_record.error_message && <p role="alert" className="text-sm text-rose-700">{detail.import_record.error_message}</p>}
               {detail.import_record.status === "committed" && detail.import_record.source_row_count > detail.import_record.transaction_count &&
-                <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
-                  {detail.import_record.source_row_count - detail.import_record.transaction_count} source rows were excluded from totals. These may include headers, totals, notes, or invalid entries. Check the workbook if expected transactions are missing.
-                </p>}
-              <div className="grid gap-3 sm:grid-cols-2">
-                <p className="rounded-lg bg-emerald-50 p-3 text-sm dark:bg-emerald-950/30">Income <strong className="block text-lg">{money(detail.import_record.income_total)}</strong></p>
-                <p className="rounded-lg bg-rose-50 p-3 text-sm dark:bg-rose-950/30">Expense <strong className="block text-lg">{money(detail.import_record.expense_total)}</strong></p>
+                <div className="space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
+                  <p>
+                    {detail.import_record.source_row_count - detail.import_record.transaction_count} source rows were excluded from totals. These may include headers, totals, notes, reference sheets, or invalid entries.
+                  </p>
+                  {(detail.excluded_summary?.length ?? 0) > 0 && <details className="pt-1">
+                    <summary className="cursor-pointer font-medium hover:underline">View excluded rows breakdown</summary>
+                    <div className="mt-2 overflow-x-auto">
+                      <table className="w-full min-w-[420px] text-left text-xs">
+                        <thead><tr className="border-b border-amber-300 dark:border-amber-800"><th className="py-1 pr-3">Sheet</th><th className="py-1 pr-3">Reason</th><th className="py-1 text-right">Rows</th></tr></thead>
+                        <tbody>{detail.excluded_summary!.map((item) => <tr key={`${item.sheet_name}:${item.reason}`} className="border-b border-amber-200/70 dark:border-amber-900/60">
+                          <td className="py-1 pr-3 font-medium">{item.sheet_name}</td>
+                          <td className="py-1 pr-3">{exclusionLabel(item.reason)}</td>
+                          <td className="py-1 text-right tabular-nums">{item.count}</td>
+                        </tr>)}</tbody>
+                      </table>
+                    </div>
+                  </details>}
+                </div>}
+              <div className="grid gap-3 sm:grid-cols-3">
+                <p className="rounded-lg bg-emerald-50 p-3 text-sm dark:bg-emerald-950/30">Income <strong className="block text-lg tabular-nums">{money(detail.import_record.income_total)}</strong></p>
+                <p className="rounded-lg bg-rose-50 p-3 text-sm dark:bg-rose-950/30">Expense <strong className="block text-lg tabular-nums">{money(detail.import_record.expense_total)}</strong></p>
+                <p className="rounded-lg bg-stone-100 p-3 text-sm dark:bg-stone-900">Net cash flow <strong className="block text-lg tabular-nums">{netCashFlow(detail.import_record.income_total, detail.import_record.expense_total)}</strong></p>
               </div>
               {detail.dataset_version_id && detail.import_record.status === "committed" &&
                 <><InsightsPanel key={`insights:${detail.dataset_version_id}`} versionId={detail.dataset_version_id}
@@ -199,7 +275,9 @@ export default function ImportPage() {
               {detail.transactions.length > 0 && <div className="overflow-x-auto"><table className="w-full min-w-[600px] text-left text-sm">
                 <thead><tr className="border-b border-stone-300 dark:border-stone-700"><th className="py-2">Date</th><th>Description</th><th>Direction</th><th>Amount</th><th>Source</th></tr></thead>
                 <tbody>{detail.transactions.map((row) => <tr key={row.id} id={`transaction-${row.id}`} className="scroll-mt-20 border-b border-stone-200 dark:border-stone-800 target:bg-amber-100">
-                  <td className="py-2">{row.transaction_date}</td><td>{row.description}</td><td className="capitalize">{row.direction}</td><td>{money(row.amount)}</td><td>{row.source_sheet}:{row.source_row}</td>
+                  <td className="py-2 whitespace-nowrap">{row.transaction_date}</td><td>{row.description}</td><td className="capitalize">{row.direction}</td>
+                  <td className="whitespace-nowrap tabular-nums">{money(row.amount)}{row.value_source && row.value_source !== "literal" && <span className="ml-2 rounded bg-stone-200 px-1.5 py-0.5 text-[10px] font-medium text-stone-700 dark:bg-stone-800 dark:text-stone-300" title={row.value_source === "formula_evaluated" ? "Evaluated from literal Excel arithmetic formula" : "Read from Excel saved formula result"}>{row.value_source === "formula_evaluated" ? "Formula" : "Cached"}</span>}</td>
+                  <td className="whitespace-nowrap">{row.source_sheet}:{row.source_row}</td>
                 </tr>)}</tbody>
               </table></div>}
               {detail.total > detail.page_size && <div className="flex items-center gap-3 text-sm">

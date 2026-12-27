@@ -50,16 +50,58 @@ def test_refund_reverses_expense_direction_without_float_money() -> None:
     assert str(parsed.income_total) == "200.25"
 
 
-def test_formula_row_is_excluded_without_using_a_cached_value() -> None:
+def test_literal_formula_is_evaluated_and_unsafe_or_missing_formula_excluded() -> None:
     data = workbook_bytes("Income", [
         ["Date", "Description", "Amount"],
         ["01/09/2026", "Rice sale", "=100+25"],
-        ["02/09/2026", "Bran sale", "25.00"],
+        ["02/09/2026", "Bran sale", "=A1*2"],
+        ["03/09/2026", "Bad div", "=10/0"],
+        ["04/09/2026", "Unsafe", '=HYPERLINK("https://example.com")'],
+        ["05/09/2026", "Literal", "25.00"],
     ])
     parsed = parse_workbook(data)
-    assert [(row.row_number, str(row.amount)) for row in parsed.rows] == [(3, "25.00")]
-    assert [(row.row_number, row.reason, row.raw_cells["C"]) for row in parsed.excluded_rows
-            if row.reason == "formula_value"] == [(2, "formula_value", "=100+25")]
+    assert [(row.row_number, str(row.amount), row.value_source) for row in parsed.rows] == [
+        (2, "125.00", "formula_evaluated"),
+        (6, "25.00", "literal"),
+    ]
+    assert [(row.row_number, row.reason) for row in parsed.excluded_rows
+            if row.reason == "formula_value"] == [
+        (3, "formula_value"), (4, "formula_value"), (5, "formula_value"),
+    ]
+
+
+def test_summary_expense_ledger_parses_and_breakdown_and_reconciliation_stay_excluded() -> None:
+    data = multi_sheet_workbook_bytes([
+        ("Summary", [
+            ["Sl.no", "date", "description", "rate", "NO. OF BAGS", "amount", "REMARKS"],
+            [1, "01.12.2025", "diesel paid", None, None, 1200, None],
+            [2, "02.12.2025", "repair charges", None, None, "=50*16", None],
+        ]),
+        ("breakup of paddy", [
+            ["Date", "descn", "amount", "Party"],
+            ["01.12.2025", "vuka", 1200, "ravi"],
+        ]),
+        ("raja paddy", [
+            ["date", "paddy supplier", "amount", "advance", "total paid", "balance as on 10.03.2025"],
+            ["01.12.2025", "supplier", 5000, 1000, 1000, 4000],
+        ]),
+        ("ack transport", [
+            ["Date", "godwon name", "amount", "advance", "balance"],
+            ["02.12.2025", "gudivada", 10150, None, None],
+        ]),
+    ])
+    parsed = parse_workbook(data)
+    assert [(row.sheet_name, row.direction, str(row.amount), row.value_source) for row in parsed.rows] == [
+        ("Summary", "expense", "1200.00", "literal"),
+        ("Summary", "expense", "800.00", "formula_evaluated"),
+        ("ack transport", "expense", "10150.00", "literal"),
+    ]
+    assert [row.reason for row in parsed.excluded_rows if row.sheet_name == "breakup of paddy"] == [
+        "breakdown_reference_sheet", "breakdown_reference_sheet",
+    ]
+    assert [row.reason for row in parsed.excluded_rows if row.sheet_name == "raja paddy"] == [
+        "reconciliation_sheet", "reconciliation_sheet",
+    ]
 
 
 def test_telugu_and_english_descriptions_survive_unchanged() -> None:
