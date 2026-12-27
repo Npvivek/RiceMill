@@ -10,7 +10,15 @@ import { Label } from "@/components/ui/label";
 
 const initialState: AuthActionState = {};
 
-export function LoginForm({ next = "/import", resetLinkError = false }: { next?: string; resetLinkError?: boolean }) {
+export function LoginForm({
+  next = "/import",
+  resetLinkError = false,
+  serviceUnavailableError = false,
+}: {
+  next?: string;
+  resetLinkError?: boolean;
+  serviceUnavailableError?: boolean;
+}) {
   const [state, action, pending] = useActionState(loginAction, initialState);
 
   return (
@@ -50,9 +58,11 @@ export function LoginForm({ next = "/import", resetLinkError = false }: { next?:
           />
         </div>
 
-        {(state.message || resetLinkError) && (
+        {(state.message || resetLinkError || serviceUnavailableError) && (
           <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2.5 text-sm text-rose-800 dark:border-rose-900 dark:bg-rose-950/30 dark:text-rose-200">
-            {state.message ?? "That reset link is invalid or has expired. Request a new one."}
+            {state.message ?? (serviceUnavailableError
+              ? "The sign-in service is temporarily unavailable. If the database was paused, resume it in Supabase and try again."
+              : "That reset link is invalid or has expired. Request a new one.")}
           </p>
         )}
 

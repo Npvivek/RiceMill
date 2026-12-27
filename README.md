@@ -1,7 +1,7 @@
 # Panduranga Rice Mill
 
-- **Current dashboard:** analyzes `.xlsx` workbooks in the browser. Original files stay on the device; saved reports use Supabase Postgres with Row Level Security.
-- **v2 API:** Python/FastAPI on Render validates Supabase JWTs, scopes access through `workspace_members` and the restricted `mill_runtime` role, and contains a deterministic LangGraph shell. It does not yet power workbook imports or call an external model.
+- **Current dashboard:** legacy saved reports (`/dashboard/reports`) read earlier browser analyses from Supabase Postgres with Row Level Security.
+- **v2 API:** Python/FastAPI on Render validates Supabase JWTs, scopes access through `workspace_members` and the restricted `mill_runtime` role, handles `.xlsx` workbook imports (`/v2/imports`), and runs deterministic LangGraph analysis (`/v2/analysis-runs`). Conversational AI chat/anomalies live on the active review branch.
 
 See the [documentation index](tasks/README.md) for read order and current status.
 
@@ -31,6 +31,8 @@ test -f .env || cp .env.example .env
 Use the Supabase **session pooler on port 5432** for `RUNTIME_DATABASE_URL`. Give Render only the `mill_runtime` URL, never the migration/admin URL. `backend/requirements-dev.txt` adds checks to production dependencies; `render.yaml` defines the Docker service. Browser-only reports run without this API.
 
 ## Checks
+
+Run everything from the repo root with `make check` (or regenerate OpenAPI + TypeScript types with `make gen-api`), or run individual commands:
 
 ```bash
 cd backend

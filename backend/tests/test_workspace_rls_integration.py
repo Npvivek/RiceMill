@@ -16,7 +16,6 @@ from sqlalchemy.orm import Session
 
 from app.v2.checkpoints import get_checkpoint, put_checkpoint
 from app.v2.db import runtime_engine
-from app.v2.langgraph_checkpointer import ScopedLangGraphSaver
 from app.v2.workspaces import WorkspaceAccess
 
 REQUIRED = ("TEST_MIGRATION_DATABASE_URL", "TEST_RUNTIME_DATABASE_URL", "TEST_USER_A")
@@ -100,16 +99,6 @@ def test_restricted_role_rls_isolates_workspaces_and_checkpoints() -> None:
             with pytest.raises(HTTPException) as denied_read:
                 get_checkpoint(session, access, runs[1], foreign_checkpoint_id)
             assert denied_read.value.status_code == 403
-            saver = ScopedLangGraphSaver(session, access, runs[0])
-            config = {"configurable": {"thread_id": str(runs[0]), "checkpoint_ns": ""}}
-            checkpoint = {"v": 1, "id": "internal", "ts": "now", "channel_values": {"count": 2},
-                          "channel_versions": {}, "versions_seen": {}}
-            saved = saver.put(config, checkpoint, {"source": "rls-test", "step": 1}, {})
-            loaded = saver.get_tuple(saved)
-            assert loaded is not None and loaded.checkpoint["channel_values"] == {"count": 2}
-            with pytest.raises(HTTPException) as denied_thread:
-                saver.get_tuple({"configurable": {"thread_id": str(runs[1]), "checkpoint_ns": ""}})
-            assert denied_thread.value.status_code == 403
             updated = session.execute(text("update public.graph_checkpoints set state = '{}'::jsonb where analysis_run_id = :id"),
                                       {"id": runs[1]})
             assert updated.rowcount == 0

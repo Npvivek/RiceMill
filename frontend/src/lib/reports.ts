@@ -49,27 +49,6 @@ export type SavedReport = ReportSummary & {
 export const REPORT_SUMMARY_COLUMNS =
   "id,file_name,file_size,analyzed_at,date_from,date_to,income,expenses,net,transaction_count,sheet_count,created_at";
 
-function iso(date: Date | null): string | null {
-  return date ? date.toISOString() : null;
-}
-
-export function serializeAnalysis(analysis: WorkbookAnalysis): SerializedWorkbookAnalysis {
-  return {
-    ...analysis,
-    dateFrom: iso(analysis.dateFrom),
-    dateTo: iso(analysis.dateTo),
-    sheets: analysis.sheets.map((sheet) => ({
-      ...sheet,
-      dateFrom: iso(sheet.dateFrom),
-      dateTo: iso(sheet.dateTo),
-    })),
-    topTransactions: analysis.topTransactions.map((transaction) => ({
-      ...transaction,
-      date: transaction.date.toISOString(),
-    })),
-  };
-}
-
 function date(value: string | null): Date | null {
   return value ? new Date(value) : null;
 }
@@ -89,9 +68,4 @@ export function deserializeAnalysis(analysis: SerializedWorkbookAnalysis): Workb
       date: new Date(transaction.date),
     })),
   };
-}
-
-export async function hashWorkbook(file: File): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
-  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }

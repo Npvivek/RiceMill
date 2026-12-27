@@ -10,7 +10,11 @@ export default async function LoginPage({
 
   return (
     <AuthShell>
-      <LoginForm next={params.next} resetLinkError={params.error === "reset-link"} />
+      <LoginForm
+        next={params.next}
+        resetLinkError={params.error === "reset-link"}
+        serviceUnavailableError={params.error === "service-unavailable"}
+      />
     </AuthShell>
   );
 }

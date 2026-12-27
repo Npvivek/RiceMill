@@ -1,4 +1,4 @@
-name: API contract
+name: API contract and checks
 
 on:
   push:
@@ -23,3 +23,38 @@ jobs:
       - run: python -m pip install -r backend/requirements.txt
       - run: npm ci --prefix frontend
       - run: BACKEND_PYTHON=python ./scripts/check-api-contract.sh
+
+  backend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -r requirements-dev.txt
+      - run: ruff check app tests scripts
+      - run: mypy --follow-imports=silent --ignore-missing-imports app/v2 scripts/export_openapi.py
+      - run: pytest -q
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run build
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: https://example.supabase.co
+          NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: sb_publishable_ci_placeholder
+          NEXT_PUBLIC_V2_API_URL: http://localhost:8000
