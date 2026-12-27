@@ -1,5 +1,5 @@
-import { WorkspaceList } from "@/components/dashboard/workspace-list";
+import { redirect } from "next/navigation";
 
 export default function WorkspacesPage() {
-  return <WorkspaceList />;
+  redirect("/import");
 }

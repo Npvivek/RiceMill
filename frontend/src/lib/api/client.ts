@@ -8,9 +8,17 @@ export type ImportPage = components["schemas"]["ImportPageResponse"];
 export type ImportDetail = components["schemas"]["ImportDetailResponse"];
 export type AnalysisRun = components["schemas"]["AnalysisRunResponse"];
 export type AnalysisRunPage = components["schemas"]["AnalysisRunPageResponse"];
+export type FindingEvidence = components["schemas"]["FindingEvidenceResponse"];
 export type Conversation = components["schemas"]["ConversationResponse"];
 export type ConversationList = components["schemas"]["ConversationListResponse"];
 export type ExcludedSummaryItem = components["schemas"]["ExcludedSummaryItemResponse"];
+export type LedgerSort = "date_desc" | "date_asc" | "amount_desc" | "amount_asc";
+export type LedgerFilters = {
+  q?: string;
+  direction?: "income" | "expense";
+  sheet?: string;
+  sort?: LedgerSort;
+};
 type ImportError = components["schemas"]["ImportErrorResponse"];
 
 export class ApiError extends Error {
@@ -81,11 +89,26 @@ export async function listV2Imports(page = 1, pageSize = 20): Promise<ImportPage
   return data;
 }
 
-export async function getV2Import(importId: string, page = 1, pageSize = 50,
-  focusTransactionId?: string): Promise<ImportDetail> {
+export async function getV2Import(
+  importId: string,
+  page = 1,
+  pageSize = 50,
+  focusTransactionId?: string,
+  filters?: LedgerFilters,
+): Promise<ImportDetail> {
   const { data, error, response } = await api().GET("/v2/imports/{import_id}", {
-    params: { path: { import_id: importId }, query: { page, page_size: pageSize,
-      focus_transaction_id: focusTransactionId } },
+    params: {
+      path: { import_id: importId },
+      query: {
+        page,
+        page_size: pageSize,
+        focus_transaction_id: focusTransactionId,
+        q: filters?.q || undefined,
+        direction: filters?.direction || undefined,
+        sheet: filters?.sheet || undefined,
+        sort: filters?.sort || undefined,
+      },
+    },
     headers: { Authorization: `Bearer ${await bearerToken()}` },
   });
   if (error || !data) throw toApiError(error, "Import details are unavailable.", response.status);
