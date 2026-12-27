@@ -3,6 +3,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { ArrowLeft } from "lucide-react";
 import { ThemeToggle } from "@/components/ui/theme-toggle";
+import { DashboardLink } from "@/components/dashboard/dashboard-link";
 
 const riceInfo: Record<string, { fullName: string; desc: string }> = {
   broken_rice: { fullName: "Broken Rice", desc: "For flour mills, poultry feed, and starch production" },
@@ -22,11 +23,14 @@ export default function ProductsPage() {
               </Button>
             </Link>
             <div className="border-l border-border pl-3">
-              <p className="font-bold text-sm text-amber-800 dark:text-amber-300">Products & Pricing</p>
+              <p className="font-bold text-sm text-amber-800 dark:text-amber-300">Products &amp; Availability</p>
               <p className="text-xs text-muted-foreground">Panduranga Rice Mill</p>
             </div>
           </div>
-          <ThemeToggle />
+          <div className="flex items-center gap-1 sm:gap-2">
+            <ThemeToggle />
+            <DashboardLink />
+          </div>
         </div>
       </nav>
 
@@ -44,8 +48,20 @@ export default function ProductsPage() {
                   <p className="text-xs text-muted-foreground mt-0.5">{info.desc}</p>
                 </div>
                 <div className="shrink-0 text-right">
-                  <p className="text-sm font-medium text-amber-700 dark:text-amber-400">Call for price</p>
-                  <p className="text-xs text-muted-foreground">today&apos;s rate</p>
+                  <a
+                    href={`https://wa.me/919703022892?text=${encodeURIComponent(`Hi, what is today's rate for ${info.fullName}?`)}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="block text-sm font-medium text-amber-700 hover:underline dark:text-amber-400"
+                  >
+                    Ask today&apos;s rate
+                  </a>
+                  <a
+                    href="tel:+919703022892"
+                    className="text-xs text-muted-foreground hover:text-foreground hover:underline"
+                  >
+                    or call us
+                  </a>
                 </div>
               </CardContent>
             </Card>

@@ -9,7 +9,6 @@ import { Textarea } from "@/components/ui/textarea";
 import { Card, CardContent } from "@/components/ui/card";
 import { ArrowLeft, Phone, MapPin, CheckCircle, Clock } from "lucide-react";
 import { ThemeToggle } from "@/components/ui/theme-toggle";
-import { FloatingWhatsApp } from "@/components/ui/whatsapp-button";
 
 export default function ContactPage() {
   const [sent, setSent] = useState(false);
@@ -34,8 +33,6 @@ export default function ContactPage() {
 
   return (
     <div className="min-h-screen bg-background text-foreground">
-      <FloatingWhatsApp />
-
       {/* Nav */}
       <nav className="sticky top-0 z-10 bg-background/95 backdrop-blur border-b border-border px-4 py-3">
         <div className="max-w-4xl mx-auto flex items-center justify-between">

@@ -6,6 +6,7 @@ import { Phone, MapPin, Wheat, ArrowRight, Package, Flame, CheckCircle, Scale, S
 import { ThemeToggle } from "@/components/ui/theme-toggle";
 import { FloatingWhatsApp } from "@/components/ui/whatsapp-button";
 import { DashboardLink } from "@/components/dashboard/dashboard-link";
+import { MobilePublicNav } from "@/components/public/mobile-nav";
 
 const products = [
   {
@@ -75,6 +76,7 @@ export default function HomePage() {
             <a href="/contact" className="text-sm text-muted-foreground hover:text-amber-700 dark:hover:text-amber-400 hidden sm:block transition-colors px-2">Contact</a>
             <ThemeToggle />
             <DashboardLink />
+            <MobilePublicNav />
           </div>
         </div>
       </nav>
@@ -307,7 +309,7 @@ export default function HomePage() {
       <FloatingWhatsApp />
 
       {/* Footer */}
-      <footer className="bg-amber-950 dark:bg-black/80 text-amber-400 px-4 py-6 text-center text-sm">
+      <footer className="bg-amber-950 px-4 pb-20 pt-6 text-center text-sm text-amber-400 dark:bg-black/80 sm:pb-6">
         <p className="font-semibold text-white">Panduranga Rice Mill</p>
         <p className="mt-1 text-amber-500">Hanuman Junction, Eluru District, Andhra Pradesh</p>
         <p className="mt-2 text-amber-700 text-xs">© {new Date().getFullYear()} All rights reserved</p>
