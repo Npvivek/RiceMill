@@ -19,12 +19,22 @@ from sqlalchemy.orm import Session
 
 from app.v2.imports.models import (
     Direction, ExcludedSummaryItem, ImportDetail, ImportFailure, ImportPage, ImportResult, ImportStatus,
-    ParsedWorkbook, ParseError, TransactionRecord,
+    ParsedWorkbook, ParseError, SortOrder, TransactionRecord,
 )
 from app.v2.imports.parser import MAX_COMPRESSED_BYTES, classify_transaction_formula, parse_workbook
 
 PARSER_VERSION = "c3"
 STORAGE_BUCKET = "mill-workbooks"
+SORT_CLAUSES: dict[SortOrder, str] = {
+    "date_desc": "t.transaction_date desc, t.id desc",
+    "date_asc": "t.transaction_date asc, t.id asc",
+    "amount_desc": "t.amount desc, t.id desc",
+    "amount_asc": "t.amount asc, t.id asc",
+}
+
+
+def _escape_like(term: str) -> str:
+    return term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
 class StorageGateway(Protocol):
@@ -47,8 +57,10 @@ class ImportRepository(Protocol):
         """Return only the derived workspace's imports."""
 
     def detail(self, user_id: UUID, import_id: UUID, page: int, page_size: int,
-               focus_transaction_id: UUID | None = None) -> ImportDetail:
-        """Return a scoped import and one transaction page or raise 404."""
+               focus_transaction_id: UUID | None = None,
+               q: str | None = None, direction: Direction | None = None,
+               sheet: str | None = None, sort: SortOrder = "date_desc") -> ImportDetail:
+        """Return a scoped import and one filtered transaction page or raise 404."""
 
 
 class SupabaseStorageGateway:
@@ -263,38 +275,70 @@ class PostgresImportRepository:
                               page, page_size, total)
 
     def detail(self, user_id: UUID, import_id: UUID, page: int, page_size: int,
-               focus_transaction_id: UUID | None = None) -> ImportDetail:
+               focus_transaction_id: UUID | None = None,
+               q: str | None = None, direction: Direction | None = None,
+               sheet: str | None = None, sort: SortOrder = "date_desc") -> ImportDetail:
+        order_sql = SORT_CLAUSES.get(sort, SORT_CLAUSES["date_desc"])
+        where_parts = ["v.import_id = :import_id", "t.workspace_id = :workspace_id"]
         with self._session(user_id) as session:
             workspace_id = self._workspace_id(session, user_id)
+            params: dict[str, object] = {"import_id": import_id, "workspace_id": workspace_id}
+            query_text = (q or "").strip()
+            if query_text:
+                where_parts.append(r"t.description ilike :q_pattern escape '\'")
+                params["q_pattern"] = f"%{_escape_like(query_text)}%"
+            if direction is not None:
+                where_parts.append("t.direction = :direction")
+                params["direction"] = direction
+            sheet_name = (sheet or "").strip()
+            if sheet_name:
+                where_parts.append("s.sheet_name = :sheet_name")
+                params["sheet_name"] = sheet_name
+            where_sql = " and ".join(where_parts)
             summary = self._summary(session, workspace_id, import_id)
             version_id = session.execute(text("""
                 select id from public.dataset_versions where import_id = :import_id
                   and workspace_id = :workspace_id and status = 'committed'
                 order by version_number desc limit 1
             """), {"import_id": import_id, "workspace_id": workspace_id}).scalar_one_or_none()
+            available_sheets: tuple[str, ...] = ()
+            if version_id is not None:
+                sheet_rows = session.execute(text("""
+                    select distinct s.sheet_name
+                    from public.transactions t
+                    join public.source_rows s on s.id = t.source_row_id
+                    where t.dataset_version_id = :version_id and t.workspace_id = :workspace_id
+                    order by s.sheet_name
+                """), {"version_id": version_id, "workspace_id": workspace_id}).scalars().all()
+                available_sheets = tuple(sheet_rows)
+            filtered_total = int(session.execute(text(f"""
+                select count(*) from public.transactions t
+                join public.source_rows s on s.id = t.source_row_id
+                join public.dataset_versions v on v.id = t.dataset_version_id
+                where {where_sql}
+            """), params).scalar_one())
             if focus_transaction_id is not None:
-                offset = session.execute(text("""
+                offset = session.execute(text(f"""
                     select position from (
-                      select t.id, row_number() over (order by t.transaction_date desc, t.id desc) - 1 as position
+                      select t.id, row_number() over (order by {order_sql}) - 1 as position
                       from public.transactions t
+                      join public.source_rows s on s.id = t.source_row_id
                       join public.dataset_versions v on v.id = t.dataset_version_id
-                      where v.import_id = :import_id and t.workspace_id = :workspace_id
+                      where {where_sql}
                     ) ranked where id = :focus_id
-                """), {"import_id": import_id, "workspace_id": workspace_id,
-                       "focus_id": focus_transaction_id}).scalar_one_or_none()
+                """), {**params, "focus_id": focus_transaction_id}).scalar_one_or_none()
                 if offset is None:
                     raise ImportFailure("transaction_not_found", "Source transaction not found in this import.", 404)
                 page = int(offset) // page_size + 1
-            rows = session.execute(text("""
+            rows = session.execute(text(f"""
                 select t.id, s.sheet_name, s.row_number, s.raw_cells, t.transaction_date, t.description,
                        t.direction, t.amount, t.category
                 from public.transactions t
                 join public.source_rows s on s.id = t.source_row_id
                 join public.dataset_versions v on v.id = t.dataset_version_id
-                where v.import_id = :import_id and t.workspace_id = :workspace_id
-                order by t.transaction_date desc, t.id desc limit :limit offset :offset
-            """), {"import_id": import_id, "workspace_id": workspace_id,
-                   "limit": page_size, "offset": (page - 1) * page_size}).mappings().all()
+                where {where_sql}
+                order by {order_sql} limit :limit offset :offset
+            """), {**params, "limit": page_size, "offset": (page - 1) * page_size}).mappings().all()
             transactions = tuple(TransactionRecord(
                 id=row["id"], source_sheet=row["sheet_name"], source_row=row["row_number"],
                 transaction_date=row["transaction_date"], description=row["description"],
@@ -319,7 +363,7 @@ class PostgresImportRepository:
                     for item in grouped
                 )
             return ImportDetail(summary, transactions, page, page_size, summary.transaction_count,
-                                version_id, excluded_summary)
+                                version_id, excluded_summary, available_sheets, filtered_total)
 
 
 class ImportService:
@@ -375,11 +419,14 @@ class ImportService:
             raise ImportFailure("database_unavailable", "The import database is unavailable.", 503, True) from error
 
     def get_import(self, user_id: UUID, import_id: UUID, page: int, page_size: int,
-                   focus_transaction_id: UUID | None = None) -> ImportDetail:
-        """Read one import and one transaction page, hiding foreign IDs as 404."""
+                   focus_transaction_id: UUID | None = None,
+                   q: str | None = None, direction: Direction | None = None,
+                   sheet: str | None = None, sort: SortOrder = "date_desc") -> ImportDetail:
+        """Read one import and one filtered transaction page, hiding foreign IDs as 404."""
         try:
-            if focus_transaction_id is None:
+            if focus_transaction_id is None and q is None and direction is None and sheet is None and sort == "date_desc":
                 return self._repository.detail(user_id, import_id, page, page_size)
-            return self._repository.detail(user_id, import_id, page, page_size, focus_transaction_id)
+            return self._repository.detail(user_id, import_id, page, page_size, focus_transaction_id,
+                                           q=q, direction=direction, sheet=sheet, sort=sort)
         except SQLAlchemyError as error:
             raise ImportFailure("database_unavailable", "The import database is unavailable.", 503, True) from error

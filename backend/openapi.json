@@ -426,8 +426,70 @@
         "title": "ExcludedSummaryItemResponse",
         "type": "object"
       },
+      "FindingEvidenceResponse": {
+        "properties": {
+          "amount": {
+            "title": "Amount",
+            "type": "string"
+          },
+          "category": {
+            "title": "Category",
+            "type": "string"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "direction": {
+            "title": "Direction",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "source_row": {
+            "title": "Source Row",
+            "type": "integer"
+          },
+          "source_sheet": {
+            "title": "Source Sheet",
+            "type": "string"
+          },
+          "transaction_date": {
+            "format": "date",
+            "title": "Transaction Date",
+            "type": "string"
+          },
+          "value_source": {
+            "default": "literal",
+            "title": "Value Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "transaction_date",
+          "description",
+          "direction",
+          "amount",
+          "category",
+          "source_sheet",
+          "source_row"
+        ],
+        "title": "FindingEvidenceResponse",
+        "type": "object"
+      },
       "FindingResponse": {
         "properties": {
+          "evidence": {
+            "items": {
+              "$ref": "#/components/schemas/FindingEvidenceResponse"
+            },
+            "title": "Evidence",
+            "type": "array"
+          },
           "explanation": {
             "title": "Explanation",
             "type": "string"
@@ -526,6 +588,14 @@
       },
       "ImportDetailResponse": {
         "properties": {
+          "available_sheets": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Available Sheets",
+            "type": "array"
+          },
           "dataset_version_id": {
             "anyOf": [
               {
@@ -545,6 +615,11 @@
             },
             "title": "Excluded Summary",
             "type": "array"
+          },
+          "filtered_total": {
+            "default": 0,
+            "title": "Filtered Total",
+            "type": "integer"
           },
           "import_record": {
             "$ref": "#/components/schemas/ImportSummaryResponse"
@@ -1659,6 +1734,76 @@
                 }
               ],
               "title": "Focus Transaction Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 120,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            }
+          },
+          {
+            "in": "query",
+            "name": "direction",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "income",
+                    "expense"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Direction"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sheet",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 120,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Sheet"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "default": "date_desc",
+              "enum": [
+                "date_desc",
+                "date_asc",
+                "amount_desc",
+                "amount_asc"
+              ],
+              "title": "Sort",
+              "type": "string"
             }
           }
         ],

@@ -126,3 +126,38 @@ def test_bounded_result_truncates_without_mutating_dict_during_iteration() -> No
     bounded = _bounded_result(payload)
     assert bounded["prompt_truncated"] is True
     assert len(bounded["candidates"]) < 40
+
+
+def test_cash_flow_totals_require_start_and_end_citations_and_inject_dataset_meta() -> None:
+    prompts: list[str] = []
+
+    class MatchingPeriodModel:
+        def __init__(self) -> None:
+            self.step = 0
+
+        def complete(self, messages, tools, tool_choice):
+            prompts.append(messages[0]["content"])
+            self.step += 1
+            if self.step == 1:
+                return ModelReply("", (ModelToolCall("cf", "summarize_cash_flow",
+                                                     {"start": "2026-09-01", "end": "2026-09-30"}),))
+            if self.step == 2:
+                return ModelReply('Expense ₹<cite ref="T1.expense">120.00</cite>.', ())
+            return ModelReply(
+                'Expense from <cite ref="T1.start">2026-09-01</cite> to '
+                '<cite ref="T1.end">2026-09-30</cite> is ₹<cite ref="T1.expense">120.00</cite>.',
+                (),
+            )
+
+    result = run_turn(
+        mode="chat",
+        history=[{"role": "user", "content": "Total?"}],
+        dispatcher=dispatcher(),
+        model=MatchingPeriodModel(),
+        checkpointer=MemorySaver(),
+        thread_id=uuid4(),
+        dataset_meta={"earliest_date": "2026-09-20", "latest_date": "2026-09-20", "transaction_count": 1},
+    )
+    assert "2026-09-20 to 2026-09-20" in prompts[0]
+    assert result.kind == "normal"
+    assert [seg.ref for seg in result.segments if seg.ref] == ["T1.start", "T1.end", "T1.expense"]

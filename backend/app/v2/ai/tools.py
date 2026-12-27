@@ -132,24 +132,33 @@ class AnalysisTools:
         if not 1 <= limit <= MAX_PAGE or cursor < 0 or cursor > MAX_ROWS:
             raise AnalysisInputError("Transaction page is outside allowed bounds.")
         filters = filters or {}
-        if set(filters) - {"direction", "category", "start", "end"}:
+        if set(filters) - {"direction", "category", "start", "end", "query"}:
             raise AnalysisInputError("Unsupported transaction filter.")
         if filters.get("direction") not in (None, "income", "expense"):
             raise AnalysisInputError("Invalid transaction direction.")
+        query = (filters.get("query") or "").strip().casefold()
+        if len(query) > 120:
+            raise AnalysisInputError("Search query must be at most 120 characters.")
         start = date.fromisoformat(filters["start"]) if "start" in filters else date.min
         end = date.fromisoformat(filters["end"]) if "end" in filters else date.max
         _range(start, end) if start != date.min and end != date.max else None
         data = self._snapshot(version_id)
         rows = sorted((row for row in data.rows if (not filters.get("direction") or row.direction == filters["direction"])
                        and (not filters.get("category") or row.category == filters["category"])
+                       and (not query or query in row.description.casefold())
                        and start <= row.transaction_date <= end), key=lambda row: (row.transaction_date, str(row.id)), reverse=True)
+        matched_totals = _totals(tuple(rows))
         page = rows[cursor:cursor + limit]
         return {"items": [{"id": str(row.id), "source_row_id": str(row.source_row_id),
                            "date": row.transaction_date.isoformat(), "description": row.description,
                            "direction": row.direction, "amount": _amount(row.amount),
                            "category": row.category, "source_sheet": row.source_sheet,
                            "source_row": row.source_row} for row in page],
-                "next_cursor": cursor + limit if cursor + limit < len(rows) else None, "total": len(rows)}
+                "next_cursor": cursor + limit if cursor + limit < len(rows) else None,
+                "total": len(rows),
+                "matching_income": matched_totals["income"],
+                "matching_expense": matched_totals["expense"],
+                "matching_net": matched_totals["net_cash_flow"]}
 
     def find_duplicate_candidates(self, version_id: UUID) -> dict[str, Any]:
         data = self._snapshot(version_id)

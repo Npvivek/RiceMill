@@ -3,7 +3,7 @@
 - **Current dashboard:** legacy saved reports (`/dashboard/reports`) read earlier browser analyses from Supabase Postgres with Row Level Security.
 - **v2 API:** Python/FastAPI on Render validates Supabase JWTs, scopes access through `workspace_members` and the restricted `mill_runtime` role, handles `.xlsx` workbook imports (`/v2/imports`), and runs deterministic LangGraph analysis (`/v2/analysis-runs`). Conversational AI chat/anomalies live on the active review branch.
 
-See the [documentation index](tasks/README.md) for read order and current status.
+See the [documentation index](docs/tasks/README.md) for read order and current status.
 
 ## Frontend
 
@@ -45,6 +45,6 @@ npm run build
 npm run check:api
 ```
 
-`check:api` detects generated-type drift. The opt-in live RLS test needs `TEST_MIGRATION_DATABASE_URL`, `TEST_RUNTIME_DATABASE_URL`, and `TEST_USER_A`; see the [handoff](tasks/rice-mill-v2.md) for probe and restart evidence.
+`check:api` detects generated-type drift. The opt-in live RLS test needs `TEST_MIGRATION_DATABASE_URL`, `TEST_RUNTIME_DATABASE_URL`, and `TEST_USER_A`; see the [handoff](docs/tasks/rice-mill-v2.md) for probe and restart evidence.
 
 `Data/` and `license/` are ignored private local folders. Some licence files remain in old Git history; removing them from the branch did not purge that history.

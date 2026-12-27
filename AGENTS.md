@@ -14,16 +14,16 @@ Panduranga Rice Mill is two things in one repo: a public website for the mill, a
 
 ## Documentation layout
 
-- **Read order:** `tasks/README.md` → the active `tasks/<feature>.md` → `specs/decisions.md` (only if touching a settled architectural/security choice).
-- **One file per active feature:** put goal, acceptance criteria, contract changes, safety/test plan, and checklist in `tasks/<feature>.md` (copy [tasks/_template.md](tasks/_template.md)). Do not duplicate content across docs — link instead.
-- **Decisions are append-only:** use `specs/decisions.md` strictly for hard-to-reverse architectural or security choices (auth, RLS, hosting, schema boundaries). Put small behavioral tweaks in commit/PR descriptions; never rewrite past entries.
-- **Archive when done:** move completed feature docs and dated snapshots to `tasks/archive/`. Do not edit files marked `COMPLETE` or archived recon reports.
-- **Code citations:** in task/archive docs, use line-fragment Markdown links like `[file.py](../backend/app/file.py#L18)`, without `(line 18)` in the link text.
+- **Read order:** `docs/tasks/README.md` → the active `docs/tasks/<feature>.md` → `docs/specs/decisions.md` (only if touching a settled architectural/security choice).
+- **One file per active feature:** put goal, acceptance criteria, contract changes, safety/test plan, and checklist in `docs/tasks/<feature>.md` (copy [docs/tasks/_template.md](docs/tasks/_template.md)). Do not duplicate content across docs — link instead.
+- **Decisions are append-only:** use `docs/specs/decisions.md` strictly for hard-to-reverse architectural or security choices (auth, RLS, hosting, schema boundaries). Put small behavioral tweaks in commit/PR descriptions; never rewrite past entries.
+- **Archive when done:** move completed feature docs and dated snapshots to `docs/tasks/archive/`. Do not edit files marked `COMPLETE` or archived recon reports.
+- **Code citations:** in task/archive docs, use line-fragment Markdown links like `[file.py](../../backend/app/file.py#L18)`, without `(line 18)` in the link text.
 
 ## ADLC workflow (for every new feature)
 
 1. **Align:** discuss problem, scope, non-goals, and data/security impact before writing code or docs.
-2. **Spec (`DRAFT` → `APPROVED`):** write one short `tasks/<feature>.md` from `tasks/_template.md`. Stop for owner approval before implementing.
+2. **Spec (`DRAFT` → `APPROVED`):** write one short `docs/tasks/<feature>.md` from `docs/tasks/_template.md`. Stop for owner approval before implementing.
 3. **Implement slices:** branch off `main` (one branch per feature; keep unrelated fixes separate). Check off items as they land; run `make gen-api` when API contracts change.
 4. **Verify:** pass `make check` (`ruff`, `mypy`, `pytest`, `eslint`, `next build`, OpenAPI/TS sync) and CI. Test SQL migrations against a throwaway Postgres before applying to Supabase, then run a manual smoke test with synthetic data (and delete fixtures).
-5. **Ship & archive:** merge PR, apply additive migrations first, deploy backend and frontend from the same commit, mark the doc `COMPLETE`, and `git mv` it to `tasks/archive/`.
+5. **Ship & archive:** merge PR, apply additive migrations first, deploy backend and frontend from the same commit, mark the doc `COMPLETE`, and `git mv` it to `docs/tasks/archive/`.

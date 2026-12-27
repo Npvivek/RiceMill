@@ -99,3 +99,17 @@ def test_wide_date_span_with_year_typo_does_not_crash_cash_flow_summary():
     result = tools.summarize_cash_flow(VERSION, (date(2002, 6, 11), date(2026, 12, 2)))
     assert result["income"] == "30.00"
     assert result["transaction_count"] == 2
+
+
+def test_get_transactions_query_filter_returns_exact_count_and_totals():
+    rows = [
+        row(1, "income", "100.00", "Bran sale to ravi", "Rice bran"),
+        row(2, "expense", "25.00", "bran loading", "Labour & wages"),
+        row(3, "income", "50.00", "weighbridge", "Weighbridge"),
+    ]
+    tools = AnalysisTools(SeededReader(rows), USER)
+    result = tools.get_transactions(VERSION, filters={"query": "bran"}, limit=20)
+    assert result["total"] == 2
+    assert result["matching_income"] == "100.00"
+    assert result["matching_expense"] == "25.00"
+    assert result["matching_net"] == "75.00"
