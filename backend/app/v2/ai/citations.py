@@ -77,8 +77,9 @@ def validate_citations(answer: str, evidence: dict[str, dict[str, Any]]) -> list
     """
     if not answer or len(answer) > 4000 or "<!" in answer:
         raise CitationError("Answer is empty, too long, or contains forbidden XML.", "malformed_answer")
+    sanitized = re.sub(r"&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[0-9a-fA-F]+);)", "&amp;", answer.strip())
     try:
-        root = ElementTree.fromstring(f"<answer>{answer}</answer>")
+        root = ElementTree.fromstring(f"<answer>{sanitized}</answer>")
     except (ParseError, ValueError, DefusedXmlException) as error:
         raise CitationError("Answer contains malformed XML.", "malformed_xml") from error
     segments: list[CitationSegment] = []

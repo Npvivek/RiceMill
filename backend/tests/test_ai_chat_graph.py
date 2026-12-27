@@ -66,11 +66,24 @@ def test_uncited_math_abstains_without_persisting_draft() -> None:
     model = ScriptedModel([
         ModelReply("", (ModelToolCall("a", "get_data_quality", {}),)),
         ModelReply("There are 999 rows.", ()),
+        ModelReply("Still 999 rows.", ()),
     ])
     result = run_turn(mode="anomalies", history=[{"role": "user", "content": "Inspect"}],
                       dispatcher=dispatcher(), model=model)
     assert result.kind == "abstained"
     assert "999" not in result.content
+
+
+def test_validation_retries_once_and_accepts_fixed_citation() -> None:
+    model = ScriptedModel([
+        ModelReply("", (ModelToolCall("a", "get_data_quality", {}),)),
+        ModelReply("There is one row.", ()),
+        ModelReply('Rows: <cite ref="T1.transaction_count">1</cite>.', ()),
+    ])
+    result = run_turn(mode="chat", history=[{"role": "user", "content": "How many?"}],
+                      dispatcher=dispatcher(), model=model, checkpointer=MemorySaver(), thread_id=uuid4())
+    assert result.kind == "normal"
+    assert [part.text for part in result.segments if part.ref] == ["1"]
 
 
 def test_provider_rate_limit_returns_explicit_fallback() -> None:
