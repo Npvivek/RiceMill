@@ -252,7 +252,19 @@ def run_turn(
             return {"phase": "validate"}
         prompt = [{"role": "system", "content": system_prompt}, *bounded_history(state["history"]),
                   *context.transcript]
-        choice = "none" if context.retried_validation else ("required" if not context.evidence else "auto")
+        must_synthesize = (
+            context.retried_validation
+            or (bool(context.evidence) and context.model_calls >= MAX_MODEL_CALLS - 2)
+        )
+        if must_synthesize and not context.retried_validation:
+            prompt.append({
+                "role": "user",
+                "content": (
+                    "Stop calling tools and write your final concise answer now using ONLY "
+                    'flat <cite ref="T1.path">exact scalar</cite> tags matching the tool JSON verbatim.'
+                ),
+            })
+        choice = "none" if must_synthesize else ("required" if not context.evidence else "auto")
         try:
             reply = model.complete(prompt, tool_definitions(), choice)
         except ProviderUnavailable:
