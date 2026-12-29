@@ -85,3 +85,26 @@ def test_fallback_chain_recovers_from_rate_limit_and_empty_reasoning_reply() -> 
         "particle-ai/particle-1:free",
         "z-ai/glm-5.3:free",
     ]
+
+
+def test_rate_limited_model_skipped_on_subsequent_calls_in_same_turn() -> None:
+    import json
+
+    models_tried: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        model_id = json.loads(request.content)["model"]
+        models_tried.append(model_id)
+        if model_id == "prime-intellect/intellect-4:free":
+            return httpx.Response(429)
+        return httpx.Response(200, json={"choices": [{"message": {"content": "ok", "tool_calls": []}}]})
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client, \
+            OpenRouterClient("test-only", client) as model:
+        assert model.complete([], [], "auto").content == "ok"
+        assert model.complete([], [], "auto").content == "ok"
+    assert models_tried == [
+        "prime-intellect/intellect-4:free",
+        "particle-ai/particle-1:free",
+        "particle-ai/particle-1:free",
+    ]
