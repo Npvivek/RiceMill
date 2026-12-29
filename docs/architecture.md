@@ -33,7 +33,7 @@ flowchart LR
 
 - **Public:** `/` (landing + mobile drawer), `/products` (Products & Availability + clickable WhatsApp/`tel:` rate links), `/contact` (WhatsApp inquiry form; floating FAB removed to avoid mobile overlap).
 - **Auth:** `/login`, `/forgot-passcode`, `/reset-passcode`, `/auth/callback`.
-- **Private (shared `DashboardShell`):** `/import` (default workbench: `Ledger`, `Insights`, `Ask AI`), `/dashboard/reports` (legacy browser-parsed saved reports), `/dashboard` → `/import`, `/dashboard/workspaces` → `/import`.
+- **Private (shared `DashboardShell`):** `/import` (default workbench: `Ledger`, `Insights`, `Ask AI`), `/dashboard` → `/import`, `/dashboard/reports` → `/import` (legacy UI retired; `public.reports` table preserved), `/dashboard/workspaces` → `/import`.
 
 ---
 
@@ -139,7 +139,7 @@ flowchart LR
 | Workbook parsing / formulas | Never mutate raw `source_rows`; keep double-count guards explicit | `docs/specs/decisions.md` if policy changes |
 | FastAPI routes or schemas | Run `make gen-api` and keep `make check` green | PR description + `docs/tasks/<feature>.md` |
 | AI prompts / tools / citation | Read-only tools only; never log keys, prompts, or raw workbook rows | `docs/tasks/<feature>.md` |
-| Legacy browser reports | Keep `/dashboard/reports` readable | — |
+| Legacy reports DB table | Keep `public.reports` intact (UI redirects to `/import`) | — |
 
 ### Known Limits & Upgrade Levers
 

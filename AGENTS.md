@@ -10,7 +10,7 @@ Panduranga Rice Mill is two things in one repo: a public website for the mill, a
 - **Source of truth:** never mutate uploaded workbook records via an LLM or let an LLM invent unverified numbers.
 - **API contract:** after changing FastAPI routes or schemas, run `make gen-api` and keep `make check` green.
 - **Frontend docs:** check [frontend/AGENTS.md](frontend/AGENTS.md) before writing Next.js 16 code.
-- **Legacy reports:** keep `/dashboard/reports` readable during v2 work.
+- **Legacy DB data:** `public.reports` table remains untouched in Postgres (UI retired in favor of `/import`).
 
 ## Documentation layout
 

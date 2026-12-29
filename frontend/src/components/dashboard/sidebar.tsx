@@ -6,7 +6,6 @@ import { useEffect, useState } from "react";
 import {
   ChevronLeft,
   ChevronRight,
-  Clock3,
   ExternalLink,
   LogOut,
   Menu,
@@ -30,7 +29,6 @@ function NavContent({
   onNavigate?: () => void;
 }) {
   const pathname = usePathname();
-  const reportsActive = pathname.startsWith("/dashboard/reports");
   const importsActive = pathname.startsWith("/import");
   const navItem = (active: boolean) =>
     `group flex h-10 items-center rounded-lg text-sm transition-colors ${
@@ -74,17 +72,6 @@ function NavContent({
         >
           <Upload className="h-4 w-4 shrink-0" />
           {!collapsed && <span>Workbook imports</span>}
-        </Link>
-        <Link
-          href="/dashboard/reports"
-          onClick={onNavigate}
-          aria-current={reportsActive ? "page" : undefined}
-          aria-label={collapsed ? "Saved browser reports" : undefined}
-          title={collapsed ? "Saved browser reports" : undefined}
-          className={navItem(reportsActive)}
-        >
-          <Clock3 className="h-4 w-4 shrink-0" />
-          {!collapsed && <span>Saved browser reports</span>}
         </Link>
         <Link
           href="/"
