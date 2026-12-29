@@ -1,10 +1,13 @@
 """HTTP boundary for the synchronous, workspace-scoped import flow."""
 
+import csv
+import io
+import re
 from datetime import date, datetime
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, PlainTextResponse
 from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import BaseModel
 
@@ -12,8 +15,8 @@ from app.v2.auth import AuthenticatedUser, bearer_scheme, get_current_user
 from app.v2.config import Settings, get_settings
 from app.v2.db import runtime_engine
 from app.v2.imports.models import (
-    CashFlowScope, Direction, ExcludedSummaryItem, ImportDetail, ImportFailure, ImportPage,
-    ImportResult, PeriodTrendItem, ScopeTotals, SortOrder, TransactionRecord,
+    CashFlowScope, CategorySummaryItem, Direction, ExcludedSummaryItem, ImportDetail, ImportFailure,
+    ImportPage, ImportResult, PeriodTrendItem, ScopeTotals, SortOrder, TransactionRecord,
 )
 from app.v2.imports.parser import MAX_COMPRESSED_BYTES
 from app.v2.imports.service import ImportService, PostgresImportRepository, SupabaseStorageGateway
@@ -72,6 +75,15 @@ class PeriodTrendItemResponse(BaseModel):
     operating_net: str
 
 
+class CategorySummaryItemResponse(BaseModel):
+    category: str
+    direction: str
+    total: str
+    transaction_count: int
+    operating_total: str
+    operating_count: int
+
+
 class ExcludedSummaryItemResponse(BaseModel):
     sheet_name: str
     reason: str
@@ -89,6 +101,9 @@ class ImportDetailResponse(BaseModel):
     non_operating_totals: ScopeTotalsResponse | None = None
     yearly_trends: list[PeriodTrendItemResponse] = []
     monthly_trends: list[PeriodTrendItemResponse] = []
+    category_breakdown: list[CategorySummaryItemResponse] = []
+    date_outlier_years: list[int] = []
+    date_outlier_count: int = 0
     page: int
     page_size: int
     total: int
@@ -144,6 +159,27 @@ def _period_trends(items: tuple[PeriodTrendItem, ...]) -> list[PeriodTrendItemRe
         )
         for item in items
     ]
+
+
+def _category_breakdown(items: tuple[CategorySummaryItem, ...]) -> list[CategorySummaryItemResponse]:
+    return [
+        CategorySummaryItemResponse(
+            category=item.category,
+            direction=item.direction,
+            total=f"{item.total:.2f}",
+            transaction_count=item.transaction_count,
+            operating_total=f"{item.operating_total:.2f}",
+            operating_count=item.operating_count,
+        )
+        for item in items
+    ]
+
+
+def _safe_csv_cell(value: str | int) -> str:
+    text_value = str(value)
+    if text_value and text_value[0] in ("=", "+", "-", "@", "\t", "\r"):
+        return f"'{text_value}"
+    return text_value
 
 
 def _excluded_summary(items: tuple[ExcludedSummaryItem, ...]) -> list[ExcludedSummaryItemResponse]:
@@ -225,16 +261,18 @@ def get_import(
     sheet: str | None = Query(default=None, max_length=120),
     sort: SortOrder = Query(default="date_desc"),
     scope: CashFlowScope = Query(default="all"),
+    category: str | None = Query(default=None, max_length=120),
     user: AuthenticatedUser = Depends(get_current_user),
     service: ImportService = Depends(get_import_service),
 ) -> ImportDetailResponse | JSONResponse:
     try:
         if (focus_transaction_id is None and q is None and direction is None
-                and sheet is None and sort == "date_desc" and scope == "all"):
+                and sheet is None and sort == "date_desc" and scope == "all" and category is None):
             result: ImportDetail = service.get_import(UUID(user.id), import_id, page, page_size)
         else:
             result = service.get_import(UUID(user.id), import_id, page, page_size, focus_transaction_id,
-                                        q=q, direction=direction, sheet=sheet, sort=sort, scope=scope)
+                                        q=q, direction=direction, sheet=sheet, sort=sort, scope=scope,
+                                        category=category)
     except ImportFailure as error:
         return _failure(error)
     return ImportDetailResponse(
@@ -246,6 +284,57 @@ def get_import(
         non_operating_totals=_scope_totals(result.non_operating_totals),
         yearly_trends=_period_trends(result.yearly_trends),
         monthly_trends=_period_trends(result.monthly_trends),
+        category_breakdown=_category_breakdown(result.category_breakdown),
+        date_outlier_years=list(result.date_outlier_years),
+        date_outlier_count=result.date_outlier_count,
         page=result.page, page_size=result.page_size, total=result.total,
         dataset_version_id=result.dataset_version_id,
+    )
+
+
+@router.get("/imports/{import_id}/export.csv",
+            responses={200: {"content": {"text/csv": {}}}, 403: {"model": ImportErrorResponse},
+                       404: {"model": ImportErrorResponse}, 503: {"model": ImportErrorResponse}})
+def export_import_csv(
+    import_id: UUID,
+    q: str | None = Query(default=None, max_length=120),
+    direction: Direction | None = Query(default=None),
+    sheet: str | None = Query(default=None, max_length=120),
+    sort: SortOrder = Query(default="date_desc"),
+    scope: CashFlowScope = Query(default="all"),
+    category: str | None = Query(default=None, max_length=120),
+    user: AuthenticatedUser = Depends(get_current_user),
+    service: ImportService = Depends(get_import_service),
+) -> Response:
+    try:
+        file_name, rows = service.export_import_csv(
+            UUID(user.id), import_id, q=q, direction=direction, sheet=sheet,
+            sort=sort, scope=scope, category=category,
+        )
+    except ImportFailure as error:
+        return _failure(error)
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(["date", "description", "direction", "amount", "category",
+                     "scope", "value_source", "sheet", "row"])
+    for item in rows:
+        writer.writerow([
+            item.transaction_date.isoformat(),
+            _safe_csv_cell(item.description),
+            item.direction,
+            f"{item.amount:.2f}",
+            _safe_csv_cell(item.category),
+            item.cash_flow_scope,
+            item.value_source,
+            _safe_csv_cell(item.source_sheet),
+            item.source_row,
+        ])
+    stem = re.sub(r"[^A-Za-z0-9._-]", "_", re.sub(r"\.xlsx$", "", file_name, flags=re.IGNORECASE))[:80] or "import"
+    return PlainTextResponse(
+        content=buf.getvalue(),
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="{stem}-ledger.csv"',
+            "Cache-Control": "no-store",
+        },
     )

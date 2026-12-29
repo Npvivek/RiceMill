@@ -127,6 +127,16 @@ class PeriodTrendItem:
 
 
 @dataclass(frozen=True)
+class CategorySummaryItem:
+    category: str
+    direction: Direction
+    total: Decimal
+    transaction_count: int
+    operating_total: Decimal = Decimal("0.00")
+    operating_count: int = 0
+
+
+@dataclass(frozen=True)
 class ExcludedSummaryItem:
     sheet_name: str
     reason: str
@@ -151,3 +161,6 @@ class ImportDetail:
     non_operating_totals: ScopeTotals | None = None
     yearly_trends: tuple[PeriodTrendItem, ...] = ()
     monthly_trends: tuple[PeriodTrendItem, ...] = ()
+    category_breakdown: tuple[CategorySummaryItem, ...] = ()
+    date_outlier_years: tuple[int, ...] = ()
+    date_outlier_count: int = 0

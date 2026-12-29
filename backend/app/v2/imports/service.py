@@ -6,6 +6,7 @@ import hashlib
 import json
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass
 from decimal import Decimal
 from typing import Protocol, cast
 from urllib.parse import quote
@@ -19,14 +20,32 @@ from sqlalchemy.orm import Session
 
 from app.v2.imports.classification import classify_cash_flow_scope, matches_cash_flow_scope
 from app.v2.imports.models import (
-    CashFlowScope, Direction, ExcludedSummaryItem, ImportDetail, ImportFailure, ImportPage,
-    ImportResult, ImportStatus, ParsedWorkbook, ParseError, PeriodTrendItem, ScopeTotals,
+    CashFlowScope, CategorySummaryItem, Direction, ExcludedSummaryItem, ImportDetail, ImportFailure,
+    ImportPage, ImportResult, ImportStatus, ParsedWorkbook, ParseError, PeriodTrendItem, ScopeTotals,
     SortOrder, TransactionRecord,
 )
 from app.v2.imports.parser import MAX_COMPRESSED_BYTES, classify_transaction_formula, parse_workbook
 
 PARSER_VERSION = "c3"
 STORAGE_BUCKET = "mill-workbooks"
+MAX_EXPORT_ROWS = 25_000
+
+
+@dataclass
+class _TrendAcc:
+    income: Decimal = Decimal("0.00")
+    expense: Decimal = Decimal("0.00")
+    count: int = 0
+    op_income: Decimal = Decimal("0.00")
+    op_expense: Decimal = Decimal("0.00")
+
+
+@dataclass
+class _CategoryAcc:
+    total: Decimal = Decimal("0.00")
+    count: int = 0
+    op_total: Decimal = Decimal("0.00")
+    op_count: int = 0
 SORT_CLAUSES: dict[SortOrder, str] = {
     "date_desc": "t.transaction_date desc, t.id desc",
     "date_asc": "t.transaction_date asc, t.id asc",
@@ -62,8 +81,16 @@ class ImportRepository(Protocol):
                focus_transaction_id: UUID | None = None,
                q: str | None = None, direction: Direction | None = None,
                sheet: str | None = None, sort: SortOrder = "date_desc",
-               scope: CashFlowScope = "all") -> ImportDetail:
+               scope: CashFlowScope = "all",
+               category: str | None = None) -> ImportDetail:
         """Return a scoped import and one filtered transaction page or raise 404."""
+
+    def export_rows(self, user_id: UUID, import_id: UUID, *,
+                    q: str | None = None, direction: Direction | None = None,
+                    sheet: str | None = None, sort: SortOrder = "date_desc",
+                    scope: CashFlowScope = "all",
+                    category: str | None = None) -> tuple[str, tuple[TransactionRecord, ...]]:
+        """Return (file_name, filtered transactions) capped at MAX_EXPORT_ROWS."""
 
 
 class SupabaseStorageGateway:
@@ -277,28 +304,39 @@ class PostgresImportRepository:
             return ImportPage(tuple(self._summary(session, workspace_id, item) for item in ids),
                               page, page_size, total)
 
+    @staticmethod
+    def _build_filters(import_id: UUID, workspace_id: UUID, q: str | None,
+                       direction: Direction | None, sheet: str | None,
+                       category: str | None) -> tuple[str, dict[str, object]]:
+        where_parts = ["v.import_id = :import_id", "t.workspace_id = :workspace_id"]
+        params: dict[str, object] = {"import_id": import_id, "workspace_id": workspace_id}
+        query_text = (q or "").strip()
+        if query_text:
+            where_parts.append(r"t.description ilike :q_pattern escape '\'")
+            params["q_pattern"] = f"%{_escape_like(query_text)}%"
+        if direction is not None:
+            where_parts.append("t.direction = :direction")
+            params["direction"] = direction
+        sheet_name = (sheet or "").strip()
+        if sheet_name:
+            where_parts.append("s.sheet_name = :sheet_name")
+            params["sheet_name"] = sheet_name
+        category_name = (category or "").strip()
+        if category_name:
+            where_parts.append("t.category = :category")
+            params["category"] = category_name
+        return " and ".join(where_parts), params
+
     def detail(self, user_id: UUID, import_id: UUID, page: int, page_size: int,
                focus_transaction_id: UUID | None = None,
                q: str | None = None, direction: Direction | None = None,
                sheet: str | None = None, sort: SortOrder = "date_desc",
-               scope: CashFlowScope = "all") -> ImportDetail:
+               scope: CashFlowScope = "all",
+               category: str | None = None) -> ImportDetail:
         order_sql = SORT_CLAUSES.get(sort, SORT_CLAUSES["date_desc"])
-        where_parts = ["v.import_id = :import_id", "t.workspace_id = :workspace_id"]
         with self._session(user_id) as session:
             workspace_id = self._workspace_id(session, user_id)
-            params: dict[str, object] = {"import_id": import_id, "workspace_id": workspace_id}
-            query_text = (q or "").strip()
-            if query_text:
-                where_parts.append(r"t.description ilike :q_pattern escape '\'")
-                params["q_pattern"] = f"%{_escape_like(query_text)}%"
-            if direction is not None:
-                where_parts.append("t.direction = :direction")
-                params["direction"] = direction
-            sheet_name = (sheet or "").strip()
-            if sheet_name:
-                where_parts.append("s.sheet_name = :sheet_name")
-                params["sheet_name"] = sheet_name
-            where_sql = " and ".join(where_parts)
+            where_sql, params = self._build_filters(import_id, workspace_id, q, direction, sheet, category)
             summary = self._summary(session, workspace_id, import_id)
             version_id = session.execute(text("""
                 select id from public.dataset_versions where import_id = :import_id
@@ -310,6 +348,9 @@ class PostgresImportRepository:
             non_operating_totals = ScopeTotals(Decimal("0.00"), Decimal("0.00"), Decimal("0.00"), 0)
             yearly_trends: tuple[PeriodTrendItem, ...] = ()
             monthly_trends: tuple[PeriodTrendItem, ...] = ()
+            category_breakdown: tuple[CategorySummaryItem, ...] = ()
+            date_outlier_years: tuple[int, ...] = ()
+            date_outlier_count = 0
             if version_id is not None:
                 sheet_rows = session.execute(text("""
                     select distinct s.sheet_name
@@ -320,73 +361,96 @@ class PostgresImportRepository:
                 """), {"version_id": version_id, "workspace_id": workspace_id}).scalars().all()
                 available_sheets = tuple(sheet_rows)
                 all_meta = session.execute(text("""
-                    select t.transaction_date, t.direction, t.amount, t.description
+                    select t.transaction_date, t.direction, t.amount, t.description, t.category
                     from public.transactions t
                     where t.dataset_version_id = :version_id and t.workspace_id = :workspace_id
                 """), {"version_id": version_id, "workspace_id": workspace_id}).mappings().all()
                 op_inc = op_exp = non_inc = non_exp = Decimal("0.00")
                 op_cnt = non_cnt = 0
-                year_acc: dict[str, list[Decimal | int]] = {}
-                month_acc: dict[str, list[Decimal | int]] = {}
+                year_acc: dict[str, _TrendAcc] = {}
+                month_acc: dict[str, _TrendAcc] = {}
+                cat_acc: dict[tuple[Direction, str], _CategoryAcc] = {}
+                years: list[int] = []
                 for mrow in all_meta:
                     amt = Decimal(mrow["amount"])
                     row_scope = classify_cash_flow_scope(mrow["description"])
-                    is_inc = mrow["direction"] == "income"
-                    yk = f"{mrow['transaction_date'].year:04d}"
-                    mk = f"{mrow['transaction_date'].year:04d}-{mrow['transaction_date'].month:02d}"
-                    yb = year_acc.setdefault(yk, [Decimal("0.00"), Decimal("0.00"), 0, Decimal("0.00"), Decimal("0.00")])
-                    mb = month_acc.setdefault(mk, [Decimal("0.00"), Decimal("0.00"), 0, Decimal("0.00"), Decimal("0.00")])
-                    yb[2] = int(yb[2]) + 1
-                    mb[2] = int(mb[2]) + 1
+                    row_dir = cast(Direction, mrow["direction"])
+                    is_inc = row_dir == "income"
+                    yr = int(mrow["transaction_date"].year)
+                    years.append(yr)
+                    yk = f"{yr:04d}"
+                    mk = f"{yr:04d}-{mrow['transaction_date'].month:02d}"
+                    yb = year_acc.setdefault(yk, _TrendAcc())
+                    mb = month_acc.setdefault(mk, _TrendAcc())
+                    yb.count += 1
+                    mb.count += 1
+                    ckey = (row_dir, str(mrow["category"]))
+                    cb = cat_acc.setdefault(ckey, _CategoryAcc())
+                    cb.total += amt
+                    cb.count += 1
                     if is_inc:
-                        yb[0] = Decimal(yb[0]) + amt
-                        mb[0] = Decimal(mb[0]) + amt
+                        yb.income += amt
+                        mb.income += amt
                     else:
-                        yb[1] = Decimal(yb[1]) + amt
-                        mb[1] = Decimal(mb[1]) + amt
+                        yb.expense += amt
+                        mb.expense += amt
                     if row_scope == "operating":
                         op_cnt += 1
+                        cb.op_total += amt
+                        cb.op_count += 1
                         if is_inc:
                             op_inc += amt
-                            yb[3] = Decimal(yb[3]) + amt
-                            mb[3] = Decimal(mb[3]) + amt
+                            yb.op_income += amt
+                            mb.op_income += amt
                         else:
                             op_exp += amt
-                            yb[4] = Decimal(yb[4]) + amt
-                            mb[4] = Decimal(mb[4]) + amt
+                            yb.op_expense += amt
+                            mb.op_expense += amt
                     else:
                         non_cnt += 1
                         if is_inc:
                             non_inc += amt
                         else:
                             non_exp += amt
+                if len(years) >= 5:
+                    sorted_years = sorted(years)
+                    median_year = sorted_years[len(sorted_years) // 2]
+                    outliers = [y for y in years if abs(y - median_year) >= 5]
+                    date_outlier_years = tuple(sorted(set(outliers)))
+                    date_outlier_count = len(outliers)
                 operating_totals = ScopeTotals(op_inc, op_exp, op_inc - op_exp, op_cnt)
                 non_operating_totals = ScopeTotals(non_inc, non_exp, non_inc - non_exp, non_cnt)
                 yearly_trends = tuple(
                     PeriodTrendItem(
-                        period=k,
-                        income=Decimal(v[0]),
-                        expense=Decimal(v[1]),
-                        net=Decimal(v[0]) - Decimal(v[1]),
-                        transaction_count=int(v[2]),
-                        operating_income=Decimal(v[3]),
-                        operating_expense=Decimal(v[4]),
-                        operating_net=Decimal(v[3]) - Decimal(v[4]),
+                        period=k, income=v.income, expense=v.expense, net=v.income - v.expense,
+                        transaction_count=v.count, operating_income=v.op_income,
+                        operating_expense=v.op_expense, operating_net=v.op_income - v.op_expense,
                     )
                     for k, v in sorted(year_acc.items())
                 )
                 monthly_trends = tuple(
                     PeriodTrendItem(
-                        period=k,
-                        income=Decimal(v[0]),
-                        expense=Decimal(v[1]),
-                        net=Decimal(v[0]) - Decimal(v[1]),
-                        transaction_count=int(v[2]),
-                        operating_income=Decimal(v[3]),
-                        operating_expense=Decimal(v[4]),
-                        operating_net=Decimal(v[3]) - Decimal(v[4]),
+                        period=k, income=v.income, expense=v.expense, net=v.income - v.expense,
+                        transaction_count=v.count, operating_income=v.op_income,
+                        operating_expense=v.op_expense, operating_net=v.op_income - v.op_expense,
                     )
                     for k, v in sorted(month_acc.items())[-36:]
+                )
+                income_cats = sorted(
+                    ((k[1], cast(Direction, "income"), v) for k, v in cat_acc.items() if k[0] == "income"),
+                    key=lambda item: (-item[2].total, item[0]),
+                )[:50]
+                expense_cats = sorted(
+                    ((k[1], cast(Direction, "expense"), v) for k, v in cat_acc.items() if k[0] == "expense"),
+                    key=lambda item: (-item[2].total, item[0]),
+                )[:50]
+                category_breakdown = tuple(
+                    CategorySummaryItem(
+                        category=name, direction=dir_key, total=acc.total,
+                        transaction_count=acc.count, operating_total=acc.op_total,
+                        operating_count=acc.op_count,
+                    )
+                    for name, dir_key, acc in (*income_cats, *expense_cats)
                 )
             if scope == "all":
                 filtered_total = int(session.execute(text(f"""
@@ -476,7 +540,45 @@ class PostgresImportRepository:
                 )
             return ImportDetail(summary, transactions, page, page_size, summary.transaction_count,
                                 version_id, excluded_summary, available_sheets, filtered_total,
-                                operating_totals, non_operating_totals, yearly_trends, monthly_trends)
+                                operating_totals, non_operating_totals, yearly_trends, monthly_trends,
+                                category_breakdown, date_outlier_years, date_outlier_count)
+
+    def export_rows(self, user_id: UUID, import_id: UUID, *,
+                    q: str | None = None, direction: Direction | None = None,
+                    sheet: str | None = None, sort: SortOrder = "date_desc",
+                    scope: CashFlowScope = "all",
+                    category: str | None = None) -> tuple[str, tuple[TransactionRecord, ...]]:
+        order_sql = SORT_CLAUSES.get(sort, SORT_CLAUSES["date_desc"])
+        with self._session(user_id) as session:
+            workspace_id = self._workspace_id(session, user_id)
+            summary = self._summary(session, workspace_id, import_id)
+            where_sql, params = self._build_filters(import_id, workspace_id, q, direction, sheet, category)
+            rows = session.execute(text(f"""
+                select t.id, s.sheet_name, s.row_number, s.raw_cells, t.transaction_date, t.description,
+                       t.direction, t.amount, t.category
+                from public.transactions t
+                join public.source_rows s on s.id = t.source_row_id
+                join public.dataset_versions v on v.id = t.dataset_version_id
+                where {where_sql}
+                order by {order_sql}
+                limit :max_rows
+            """), {**params, "max_rows": MAX_EXPORT_ROWS}).mappings().all()
+            records = tuple(
+                TransactionRecord(
+                    id=row["id"], source_sheet=row["sheet_name"], source_row=row["row_number"],
+                    transaction_date=row["transaction_date"], description=row["description"],
+                    direction=cast(Direction, row["direction"]), amount=Decimal(row["amount"]),
+                    category=row["category"],
+                    value_source=classify_transaction_formula(
+                        row["raw_cells"] if isinstance(row["raw_cells"], dict) else {},
+                        Decimal(row["amount"]),
+                    ),
+                    cash_flow_scope=classify_cash_flow_scope(row["description"]),
+                )
+                for row in rows
+                if matches_cash_flow_scope(row["description"], scope)
+            )
+            return summary.file_name, records
 
 
 class ImportService:
@@ -535,13 +637,29 @@ class ImportService:
                    focus_transaction_id: UUID | None = None,
                    q: str | None = None, direction: Direction | None = None,
                    sheet: str | None = None, sort: SortOrder = "date_desc",
-                   scope: CashFlowScope = "all") -> ImportDetail:
+                   scope: CashFlowScope = "all",
+                   category: str | None = None) -> ImportDetail:
         """Read one import and one filtered transaction page, hiding foreign IDs as 404."""
         try:
             if (focus_transaction_id is None and q is None and direction is None
-                    and sheet is None and sort == "date_desc" and scope == "all"):
+                    and sheet is None and sort == "date_desc" and scope == "all" and category is None):
                 return self._repository.detail(user_id, import_id, page, page_size)
             return self._repository.detail(user_id, import_id, page, page_size, focus_transaction_id,
-                                           q=q, direction=direction, sheet=sheet, sort=sort, scope=scope)
+                                           q=q, direction=direction, sheet=sheet, sort=sort, scope=scope,
+                                           category=category)
+        except SQLAlchemyError as error:
+            raise ImportFailure("database_unavailable", "The import database is unavailable.", 503, True) from error
+
+    def export_import_csv(self, user_id: UUID, import_id: UUID, *,
+                          q: str | None = None, direction: Direction | None = None,
+                          sheet: str | None = None, sort: SortOrder = "date_desc",
+                          scope: CashFlowScope = "all",
+                          category: str | None = None) -> tuple[str, tuple[TransactionRecord, ...]]:
+        """Read filtered transactions for CSV export, enforcing workspace RLS."""
+        try:
+            return self._repository.export_rows(
+                user_id, import_id, q=q, direction=direction, sheet=sheet,
+                sort=sort, scope=scope, category=category,
+            )
         except SQLAlchemyError as error:
             raise ImportFailure("database_unavailable", "The import database is unavailable.", 503, True) from error

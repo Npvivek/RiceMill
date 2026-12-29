@@ -13,12 +13,14 @@ export type ConversationList = components["schemas"]["ConversationListResponse"]
 export type ExcludedSummaryItem = components["schemas"]["ExcludedSummaryItemResponse"];
 export type ScopeTotals = components["schemas"]["ScopeTotalsResponse"];
 export type PeriodTrendItem = components["schemas"]["PeriodTrendItemResponse"];
+export type CategorySummaryItem = components["schemas"]["CategorySummaryItemResponse"];
 export type CashFlowScope = "all" | "operating" | "non_operating";
 export type LedgerSort = "date_desc" | "date_asc" | "amount_desc" | "amount_asc";
 export type LedgerFilters = {
   q?: string;
   direction?: "income" | "expense";
   sheet?: string;
+  category?: string;
   sort?: LedgerSort;
   scope?: CashFlowScope;
 };
@@ -92,6 +94,7 @@ export async function getV2Import(
         q: filters?.q || undefined,
         direction: filters?.direction || undefined,
         sheet: filters?.sheet || undefined,
+        category: filters?.category || undefined,
         sort: filters?.sort || undefined,
         scope: filters?.scope && filters.scope !== "all" ? filters.scope : undefined,
       },
@@ -100,6 +103,45 @@ export async function getV2Import(
   });
   if (error || !data) throw toApiError(error, "Import details are unavailable.", response.status);
   return data;
+}
+
+export async function downloadV2ImportCsv(importId: string, filters?: LedgerFilters): Promise<string> {
+  const baseUrl = process.env.NEXT_PUBLIC_V2_API_URL;
+  if (!baseUrl) throw new Error("The v2 API URL is not configured.");
+  const params = new URLSearchParams();
+  if (filters?.q) params.set("q", filters.q);
+  if (filters?.direction) params.set("direction", filters.direction);
+  if (filters?.sheet) params.set("sheet", filters.sheet);
+  if (filters?.category) params.set("category", filters.category);
+  if (filters?.sort) params.set("sort", filters.sort);
+  if (filters?.scope && filters.scope !== "all") params.set("scope", filters.scope);
+  const query = params.toString();
+  const url = `${baseUrl.replace(/\/$/, "")}/v2/imports/${encodeURIComponent(importId)}/export.csv${query ? `?${query}` : ""}`;
+  const response = await fetch(url, {
+    headers: { Authorization: `Bearer ${await bearerToken()}` },
+  });
+  if (!response.ok) {
+    let parsed: unknown = null;
+    try {
+      parsed = await response.json();
+    } catch {
+      parsed = null;
+    }
+    throw toApiError(parsed, `Could not export CSV (HTTP ${response.status}).`, response.status);
+  }
+  const disposition = response.headers.get("content-disposition") ?? "";
+  const match = /filename="([^"]+)"/.exec(disposition);
+  const filename = match ? match[1] : "ledger.csv";
+  const blob = await response.blob();
+  const objectUrl = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = objectUrl;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  URL.revokeObjectURL(objectUrl);
+  return filename;
 }
 
 export async function createV2AnalysisRun(versionId: string): Promise<AnalysisRun> {

@@ -193,6 +193,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v2/imports/{import_id}/export.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Export Import Csv */
+        get: operations["export_import_csv_v2_imports__import_id__export_csv_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v2/me": {
         parameters: {
             query?: never;
@@ -313,6 +330,21 @@ export interface components {
             file: string;
             /** File Hash */
             file_hash?: string | null;
+        };
+        /** CategorySummaryItemResponse */
+        CategorySummaryItemResponse: {
+            /** Category */
+            category: string;
+            /** Direction */
+            direction: string;
+            /** Operating Count */
+            operating_count: number;
+            /** Operating Total */
+            operating_total: string;
+            /** Total */
+            total: string;
+            /** Transaction Count */
+            transaction_count: number;
         };
         /** CitationSegmentResponse */
         CitationSegmentResponse: {
@@ -488,8 +520,23 @@ export interface components {
              * @default []
              */
             available_sheets: string[];
+            /**
+             * Category Breakdown
+             * @default []
+             */
+            category_breakdown: components["schemas"]["CategorySummaryItemResponse"][];
             /** Dataset Version Id */
             dataset_version_id: string | null;
+            /**
+             * Date Outlier Count
+             * @default 0
+             */
+            date_outlier_count: number;
+            /**
+             * Date Outlier Years
+             * @default []
+             */
+            date_outlier_years: number[];
             /**
              * Excluded Summary
              * @default []
@@ -1192,6 +1239,7 @@ export interface operations {
                 sheet?: string | null;
                 sort?: "date_desc" | "date_asc" | "amount_desc" | "amount_asc";
                 scope?: "all" | "operating" | "non_operating";
+                category?: string | null;
             };
             header?: never;
             path: {
@@ -1208,6 +1256,72 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ImportDetailResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportErrorResponse"];
+                };
+            };
+        };
+    };
+    export_import_csv_v2_imports__import_id__export_csv_get: {
+        parameters: {
+            query?: {
+                q?: string | null;
+                direction?: ("income" | "expense") | null;
+                sheet?: string | null;
+                sort?: "date_desc" | "date_asc" | "amount_desc" | "amount_asc";
+                scope?: "all" | "operating" | "non_operating";
+                category?: string | null;
+            };
+            header?: never;
+            path: {
+                import_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                    "text/csv": unknown;
                 };
             };
             /** @description Forbidden */
