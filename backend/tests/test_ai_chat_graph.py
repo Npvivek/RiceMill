@@ -236,3 +236,48 @@ def test_summarize_by_period_tool_dispatches_in_chat_turn() -> None:
     )
     assert result.kind == "normal"
     assert [seg.text for seg in result.segments if seg.ref] == ["2026", "120.00"]
+
+
+def test_validation_retry_forces_tool_choice_none_and_logs_limit_abstention(caplog) -> None:
+    choices: list[str] = []
+
+    class RetryCheckingModel:
+        def __init__(self) -> None:
+            self.step = 0
+
+        def complete(self, messages, tools, tool_choice):
+            choices.append(tool_choice)
+            self.step += 1
+            if self.step == 1:
+                return ModelReply("", (ModelToolCall("q1", "get_transactions",
+                                                     {"filters": {"query": "bran"}, "limit": 20}),))
+            if self.step == 2:
+                return ModelReply("There are 2 entries.", ())
+            return ModelReply('Found <cite ref="T1.total">0</cite> entries.', ())
+
+    result = run_turn(
+        mode="chat",
+        history=[{"role": "user", "content": "How many bran entries?"}],
+        dispatcher=dispatcher(),
+        model=RetryCheckingModel(),
+        checkpointer=MemorySaver(),
+        thread_id=uuid4(),
+    )
+    assert result.kind == "normal"
+    assert choices == ["required", "auto", "none"]
+
+    looping = ScriptedModel([
+        ModelReply("", (ModelToolCall(f"t{i}", "get_data_quality", {}),))
+        for i in range(6)
+    ])
+    with caplog.at_level("WARNING"):
+        abstained = run_turn(
+            mode="chat",
+            history=[{"role": "user", "content": "Loop"}],
+            dispatcher=dispatcher(),
+            model=looping,
+            checkpointer=MemorySaver(),
+            thread_id=uuid4(),
+        )
+    assert abstained.kind == "abstained"
+    assert "reason=model_call_limit" in caplog.text

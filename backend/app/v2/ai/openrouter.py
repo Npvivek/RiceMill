@@ -53,6 +53,7 @@ class OpenRouterClient:
         self._api_key = api_key
         primary = model.strip() or MODEL
         self._models = tuple(dict.fromkeys([primary, *(m.strip() for m in fallback_models if m.strip())]))
+        self._rate_limited_models: set[str] = set()
         self._client = client or httpx.Client(timeout=httpx.Timeout(15.0, connect=4.0))
         self._owns_client = client is None
 
@@ -100,7 +101,8 @@ class OpenRouterClient:
             raise ProviderRejected("AI context exceeds its safe limit.")
         last_unavailable: ProviderUnavailable | None = None
         last_rejected: ProviderRejected | None = None
-        for model_id in self._models:
+        candidates = [m for m in self._models if m not in self._rate_limited_models] or list(self._models)
+        for model_id in candidates:
             body: dict[str, Any] = {
                 "model": model_id, "messages": messages, "tools": tools,
                 "tool_choice": tool_choice,
@@ -122,6 +124,8 @@ class OpenRouterClient:
                                model_id, response.status_code)
                 raise ProviderRejected("AI provider rejected the configured API key.")
             if response.status_code == 429 or response.status_code >= 500:
+                if response.status_code == 429:
+                    self._rate_limited_models.add(model_id)
                 reason = "rate_limit" if response.status_code == 429 else "server_error"
                 logger.warning("openrouter_attempt_failed model=%s status=%d reason=%s",
                                model_id, response.status_code, reason)

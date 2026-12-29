@@ -19,7 +19,7 @@ from app.v2.ai.tools import AnalysisInputError, AnalysisTools
 
 logger = logging.getLogger(__name__)
 
-MAX_MODEL_CALLS = 4
+MAX_MODEL_CALLS = 5
 MAX_TOOL_CALLS = 8
 MAX_CONTEXT_MESSAGES = 12
 MAX_TOOL_RESULT_BYTES = 4_000
@@ -247,11 +247,12 @@ def run_turn(
                                        "tool_calls": [_tool_request(call) for call in calls]})
             return {"phase": "tools"}
         if context.model_calls >= MAX_MODEL_CALLS:
+            logger.warning("ai_validation_abstained reason=model_call_limit mode=%s", mode)
             context.outcome = "abstained"
             return {"phase": "validate"}
         prompt = [{"role": "system", "content": system_prompt}, *bounded_history(state["history"]),
                   *context.transcript]
-        choice = "required" if not context.evidence else "auto"
+        choice = "none" if context.retried_validation else ("required" if not context.evidence else "auto")
         try:
             reply = model.complete(prompt, tool_definitions(), choice)
         except ProviderUnavailable:
@@ -260,6 +261,7 @@ def run_turn(
         context.model_calls += 1
         if reply.tool_calls:
             if context.tool_calls + len(reply.tool_calls) > MAX_TOOL_CALLS:
+                logger.warning("ai_validation_abstained reason=tool_call_limit mode=%s", mode)
                 context.outcome = "abstained"
                 return {"phase": "validate"}
             context.pending = list(reply.tool_calls)
