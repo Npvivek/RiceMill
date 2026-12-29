@@ -11,12 +11,16 @@ export type FindingEvidence = components["schemas"]["FindingEvidenceResponse"];
 export type Conversation = components["schemas"]["ConversationResponse"];
 export type ConversationList = components["schemas"]["ConversationListResponse"];
 export type ExcludedSummaryItem = components["schemas"]["ExcludedSummaryItemResponse"];
+export type ScopeTotals = components["schemas"]["ScopeTotalsResponse"];
+export type PeriodTrendItem = components["schemas"]["PeriodTrendItemResponse"];
+export type CashFlowScope = "all" | "operating" | "non_operating";
 export type LedgerSort = "date_desc" | "date_asc" | "amount_desc" | "amount_asc";
 export type LedgerFilters = {
   q?: string;
   direction?: "income" | "expense";
   sheet?: string;
   sort?: LedgerSort;
+  scope?: CashFlowScope;
 };
 type ImportError = components["schemas"]["ImportErrorResponse"];
 
@@ -89,6 +93,7 @@ export async function getV2Import(
         direction: filters?.direction || undefined,
         sheet: filters?.sheet || undefined,
         sort: filters?.sort || undefined,
+        scope: filters?.scope && filters.scope !== "all" ? filters.scope : undefined,
       },
     },
     headers: { Authorization: `Bearer ${await bearerToken()}` },

@@ -624,6 +624,34 @@
           "import_record": {
             "$ref": "#/components/schemas/ImportSummaryResponse"
           },
+          "monthly_trends": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/PeriodTrendItemResponse"
+            },
+            "title": "Monthly Trends",
+            "type": "array"
+          },
+          "non_operating_totals": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScopeTotalsResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "operating_totals": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScopeTotalsResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "page": {
             "title": "Page",
             "type": "integer"
@@ -641,6 +669,14 @@
               "$ref": "#/components/schemas/TransactionResponse"
             },
             "title": "Transactions",
+            "type": "array"
+          },
+          "yearly_trends": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/PeriodTrendItemResponse"
+            },
+            "title": "Yearly Trends",
             "type": "array"
           }
         },
@@ -795,6 +831,82 @@
         "title": "ImportSummaryResponse",
         "type": "object"
       },
+      "PeriodTrendItemResponse": {
+        "properties": {
+          "expense": {
+            "title": "Expense",
+            "type": "string"
+          },
+          "income": {
+            "title": "Income",
+            "type": "string"
+          },
+          "net": {
+            "title": "Net",
+            "type": "string"
+          },
+          "operating_expense": {
+            "title": "Operating Expense",
+            "type": "string"
+          },
+          "operating_income": {
+            "title": "Operating Income",
+            "type": "string"
+          },
+          "operating_net": {
+            "title": "Operating Net",
+            "type": "string"
+          },
+          "period": {
+            "title": "Period",
+            "type": "string"
+          },
+          "transaction_count": {
+            "title": "Transaction Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "period",
+          "income",
+          "expense",
+          "net",
+          "transaction_count",
+          "operating_income",
+          "operating_expense",
+          "operating_net"
+        ],
+        "title": "PeriodTrendItemResponse",
+        "type": "object"
+      },
+      "ScopeTotalsResponse": {
+        "properties": {
+          "expense": {
+            "title": "Expense",
+            "type": "string"
+          },
+          "income": {
+            "title": "Income",
+            "type": "string"
+          },
+          "net": {
+            "title": "Net",
+            "type": "string"
+          },
+          "transaction_count": {
+            "title": "Transaction Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "income",
+          "expense",
+          "net",
+          "transaction_count"
+        ],
+        "title": "ScopeTotalsResponse",
+        "type": "object"
+      },
       "SendMessageRequest": {
         "additionalProperties": false,
         "properties": {
@@ -870,6 +982,11 @@
         "properties": {
           "amount": {
             "title": "Amount",
+            "type": "string"
+          },
+          "cash_flow_scope": {
+            "default": "operating",
+            "title": "Cash Flow Scope",
             "type": "string"
           },
           "category": {
@@ -1803,6 +1920,21 @@
                 "amount_asc"
               ],
               "title": "Sort",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "scope",
+            "required": false,
+            "schema": {
+              "default": "all",
+              "enum": [
+                "all",
+                "operating",
+                "non_operating"
+              ],
+              "title": "Scope",
               "type": "string"
             }
           }

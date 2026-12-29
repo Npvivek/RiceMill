@@ -12,8 +12,8 @@ from app.v2.auth import AuthenticatedUser, bearer_scheme, get_current_user
 from app.v2.config import Settings, get_settings
 from app.v2.db import runtime_engine
 from app.v2.imports.models import (
-    Direction, ExcludedSummaryItem, ImportDetail, ImportFailure, ImportPage, ImportResult,
-    SortOrder, TransactionRecord,
+    CashFlowScope, Direction, ExcludedSummaryItem, ImportDetail, ImportFailure, ImportPage,
+    ImportResult, PeriodTrendItem, ScopeTotals, SortOrder, TransactionRecord,
 )
 from app.v2.imports.parser import MAX_COMPRESSED_BYTES
 from app.v2.imports.service import ImportService, PostgresImportRepository, SupabaseStorageGateway
@@ -51,6 +51,25 @@ class TransactionResponse(BaseModel):
     amount: str
     category: str
     value_source: str = "literal"
+    cash_flow_scope: str = "operating"
+
+
+class ScopeTotalsResponse(BaseModel):
+    income: str
+    expense: str
+    net: str
+    transaction_count: int
+
+
+class PeriodTrendItemResponse(BaseModel):
+    period: str
+    income: str
+    expense: str
+    net: str
+    transaction_count: int
+    operating_income: str
+    operating_expense: str
+    operating_net: str
 
 
 class ExcludedSummaryItemResponse(BaseModel):
@@ -66,6 +85,10 @@ class ImportDetailResponse(BaseModel):
     excluded_summary: list[ExcludedSummaryItemResponse] = []
     available_sheets: list[str] = []
     filtered_total: int = 0
+    operating_totals: ScopeTotalsResponse | None = None
+    non_operating_totals: ScopeTotalsResponse | None = None
+    yearly_trends: list[PeriodTrendItemResponse] = []
+    monthly_trends: list[PeriodTrendItemResponse] = []
     page: int
     page_size: int
     total: int
@@ -92,8 +115,35 @@ def _transaction(record: TransactionRecord) -> TransactionResponse:
         id=record.id, source_sheet=record.source_sheet, source_row=record.source_row,
         transaction_date=record.transaction_date, description=record.description,
         direction=record.direction, amount=f"{record.amount:.2f}", category=record.category,
-        value_source=record.value_source,
+        value_source=record.value_source, cash_flow_scope=record.cash_flow_scope,
     )
+
+
+def _scope_totals(totals: ScopeTotals | None) -> ScopeTotalsResponse | None:
+    if totals is None:
+        return None
+    return ScopeTotalsResponse(
+        income=f"{totals.income:.2f}",
+        expense=f"{totals.expense:.2f}",
+        net=f"{totals.net:.2f}",
+        transaction_count=totals.transaction_count,
+    )
+
+
+def _period_trends(items: tuple[PeriodTrendItem, ...]) -> list[PeriodTrendItemResponse]:
+    return [
+        PeriodTrendItemResponse(
+            period=item.period,
+            income=f"{item.income:.2f}",
+            expense=f"{item.expense:.2f}",
+            net=f"{item.net:.2f}",
+            transaction_count=item.transaction_count,
+            operating_income=f"{item.operating_income:.2f}",
+            operating_expense=f"{item.operating_expense:.2f}",
+            operating_net=f"{item.operating_net:.2f}",
+        )
+        for item in items
+    ]
 
 
 def _excluded_summary(items: tuple[ExcludedSummaryItem, ...]) -> list[ExcludedSummaryItemResponse]:
@@ -174,15 +224,17 @@ def get_import(
     direction: Direction | None = Query(default=None),
     sheet: str | None = Query(default=None, max_length=120),
     sort: SortOrder = Query(default="date_desc"),
+    scope: CashFlowScope = Query(default="all"),
     user: AuthenticatedUser = Depends(get_current_user),
     service: ImportService = Depends(get_import_service),
 ) -> ImportDetailResponse | JSONResponse:
     try:
-        if focus_transaction_id is None and q is None and direction is None and sheet is None and sort == "date_desc":
+        if (focus_transaction_id is None and q is None and direction is None
+                and sheet is None and sort == "date_desc" and scope == "all"):
             result: ImportDetail = service.get_import(UUID(user.id), import_id, page, page_size)
         else:
             result = service.get_import(UUID(user.id), import_id, page, page_size, focus_transaction_id,
-                                        q=q, direction=direction, sheet=sheet, sort=sort)
+                                        q=q, direction=direction, sheet=sheet, sort=sort, scope=scope)
     except ImportFailure as error:
         return _failure(error)
     return ImportDetailResponse(
@@ -190,6 +242,10 @@ def get_import(
         excluded_summary=_excluded_summary(result.excluded_summary),
         available_sheets=list(result.available_sheets),
         filtered_total=result.filtered_total if result.filtered_total is not None else result.total,
+        operating_totals=_scope_totals(result.operating_totals),
+        non_operating_totals=_scope_totals(result.non_operating_totals),
+        yearly_trends=_period_trends(result.yearly_trends),
+        monthly_trends=_period_trends(result.monthly_trends),
         page=result.page, page_size=result.page_size, total=result.total,
         dataset_version_id=result.dataset_version_id,
     )

@@ -9,7 +9,9 @@ from fastapi.testclient import TestClient
 from app.main import app
 from app.v2.api.routes.imports import get_import_service
 from app.v2.auth import AuthenticatedUser, get_current_user
-from app.v2.imports.models import ImportDetail, ImportPage, ImportResult, TransactionRecord
+from app.v2.imports.models import (
+    ImportDetail, ImportPage, ImportResult, PeriodTrendItem, ScopeTotals, TransactionRecord,
+)
 from tests.test_import_parser import workbook_bytes
 
 USER = uuid4()
@@ -38,15 +40,24 @@ class FakeService:
         return ImportPage((record(),), page, page_size, 1)
 
     def get_import(self, user_id, import_id, page, page_size, focus_transaction_id=None,
-                   q=None, direction=None, sheet=None, sort="date_desc"):
+                   q=None, direction=None, sheet=None, sort="date_desc", scope="all"):
         self.user_ids.append(user_id)
         self.last_filters = {"focus": focus_transaction_id, "q": q, "direction": direction,
-                             "sheet": sheet, "sort": sort}
+                             "sheet": sheet, "sort": sort, "scope": scope}
         assert import_id == IMPORT
         transaction = TransactionRecord(TRANSACTION, "Income", 2, date(2026, 9, 1),
-                                        "Rice sale", "income", Decimal("12.50"), "Other income")
+                                        "Rice sale", "income", Decimal("12.50"), "Other income",
+                                        cash_flow_scope="operating")
+        operating = ScopeTotals(Decimal("12.50"), Decimal("0.00"), Decimal("12.50"), 1)
+        non_operating = ScopeTotals(Decimal("0.00"), Decimal("0.00"), Decimal("0.00"), 0)
+        trend = PeriodTrendItem("2026", Decimal("12.50"), Decimal("0.00"), Decimal("12.50"), 1,
+                                Decimal("12.50"), Decimal("0.00"), Decimal("12.50"))
+        month_trend = PeriodTrendItem("2026-09", Decimal("12.50"), Decimal("0.00"), Decimal("12.50"), 1,
+                                      Decimal("12.50"), Decimal("0.00"), Decimal("12.50"))
         return ImportDetail(record(), (transaction,), page, page_size, 1,
-                            available_sheets=("Income",), filtered_total=1)
+                            available_sheets=("Income",), filtered_total=1,
+                            operating_totals=operating, non_operating_totals=non_operating,
+                            yearly_trends=(trend,), monthly_trends=(month_trend,))
 
 
 def client_for(service: FakeService) -> TestClient:
@@ -95,19 +106,26 @@ def test_get_import_returns_paginated_transactions() -> None:
     assert response.json()["import_record"]["id"] == str(IMPORT)
     assert response.json()["available_sheets"] == ["Income"]
     assert response.json()["filtered_total"] == 1
+    assert response.json()["operating_totals"]["income"] == "12.50"
+    assert response.json()["non_operating_totals"]["transaction_count"] == 0
+    assert response.json()["yearly_trends"][0]["period"] == "2026"
+    assert response.json()["monthly_trends"][0]["period"] == "2026-09"
+    assert response.json()["transactions"][0]["cash_flow_scope"] == "operating"
     assert service.user_ids == [USER]
 
 
-def test_get_import_forwards_filters_and_rejects_invalid_sort() -> None:
+def test_get_import_forwards_filters_and_rejects_invalid_sort_or_scope() -> None:
     service = FakeService()
     try:
         ok = client_for(service).get(
-            f"/v2/imports/{IMPORT}?q=Rice&direction=income&sheet=Income&sort=amount_desc"
+            f"/v2/imports/{IMPORT}?q=Rice&direction=income&sheet=Income&sort=amount_desc&scope=operating"
         )
-        bad = client_for(service).get(f"/v2/imports/{IMPORT}?sort=drop_table")
+        bad_sort = client_for(service).get(f"/v2/imports/{IMPORT}?sort=drop_table")
+        bad_scope = client_for(service).get(f"/v2/imports/{IMPORT}?scope=invalid")
     finally:
         app.dependency_overrides.clear()
     assert ok.status_code == 200
     assert service.last_filters == {"focus": None, "q": "Rice", "direction": "income",
-                                    "sheet": "Income", "sort": "amount_desc"}
-    assert bad.status_code == 422
+                                    "sheet": "Income", "sort": "amount_desc", "scope": "operating"}
+    assert bad_sort.status_code == 422
+    assert bad_scope.status_code == 422

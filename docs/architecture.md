@@ -33,7 +33,7 @@ flowchart LR
 
 - **Public:** `/` (landing + mobile drawer), `/products` (Products & Availability + clickable WhatsApp/`tel:` rate links), `/contact` (WhatsApp inquiry form; floating FAB removed to avoid mobile overlap).
 - **Auth:** `/login`, `/forgot-passcode`, `/reset-passcode`, `/auth/callback`.
-- **Private (shared `DashboardShell`):** `/import` (default workbench: `Ledger`, `Insights`, `Ask AI`), `/dashboard` → `/import`, `/dashboard/reports` → `/import` (legacy UI retired; `public.reports` table preserved), `/dashboard/workspaces` → `/import`.
+- **Private (shared `DashboardShell`):** `/import` (default workbench: `Ledger`, `Trends`, `Insights`, `Ask AI`), `/dashboard` → `/import`, `/dashboard/reports` → `/import` (legacy UI retired; `public.reports` table preserved), `/dashboard/workspaces` → `/import`.
 
 ---
 
@@ -92,7 +92,7 @@ sequenceDiagram
 | `GET /v2/me` | Authenticated user identity |
 | `GET /v2/workspaces`, `GET /v2/workspaces/{id}` | Membership-scoped workspace lookup |
 | `POST /v2/imports`, `GET /v2/imports` | Upload/deduplicate `.xlsx`, list paginated imports |
-| `GET /v2/imports/{id}` | Paginated ledger with optional `q`, `direction`, `sheet`, allowlisted `sort`, `focus_transaction_id`, `excluded_summary`, `available_sheets`, `filtered_total`, and `value_source` |
+| `GET /v2/imports/{id}` | Paginated ledger with optional `q`, `direction`, `sheet`, `scope` (`all`/`operating`/`non_operating`), allowlisted `sort`, `focus_transaction_id`, `excluded_summary`, `available_sheets`, `filtered_total`, `operating_totals`, `non_operating_totals`, `yearly_trends`, `monthly_trends` (most recent 36 populated months), `value_source`, and `cash_flow_scope` |
 | `POST /v2/datasets/{version_id}/analysis-runs` | Start or reclaim expired deterministic Insights run (max 3 attempts) |
 | `GET /v2/analysis-runs`, `GET /v2/analysis-runs/{id}` | Fetch runs + findings + inline `evidence` transaction previews |
 | `POST /v2/analysis-runs/{id}/cancel` | Cancel active run |
@@ -115,7 +115,7 @@ The backend enriches each `FindingResponse` with inline `evidence` previews via 
 flowchart LR
   Q["User question"] --> Meta["Inject dataset span (min/max date, count)"]
   Meta --> Agent["Agent (OpenRouter fallback chain)"]
-  Agent -->|"tool_call"| Tools["7 read-only Decimal tools (MAX_ROWS=25k)"]
+  Agent -->|"tool_call"| Tools["8 read-only Decimal tools (MAX_ROWS=25k)"]
   Tools -->|"bounded <= 4KB"| Agent
   Agent -->|"draft answer"| Val["XML <cite> validator (escape bare '&', zero unverified math, mandatory start/end on cash-flow totals)"]
   Val -->|"1st fail"| Agent
@@ -124,7 +124,7 @@ flowchart LR
   Agent -->|"all models 429/5xx/empty"| Fb["Deterministic fallback"]
 ```
 
-- **Read-only tools (`tools.py`):** `get_data_quality`, `summarize_cash_flow`, `compare_periods`, `breakdown_by_category`, `get_transactions` (supports `query`, `direction`, `category`, `start`, `end`, returning `matching_income`/`matching_expense`/`matching_net`), `find_duplicate_candidates`, `find_unusual_entries`.
+- **Read-only tools (`tools.py`):** `get_data_quality`, `summarize_cash_flow`, `summarize_by_period` (`year`/`month`, optional `scope`), `compare_periods`, `breakdown_by_category`, `get_transactions` (supports `query`, `direction`, `category`, `start`, `end`, returning `matching_income`/`matching_expense`/`matching_net`), `find_duplicate_candidates`, `find_unusual_entries`.
 - **OpenRouter ordered fallback chain (`openrouter.py`, `max_tokens = 2000`, 15s timeout):** `OPENROUTER_MODEL` (default `prime-intellect/intellect-4:free`) → `particle-ai/particle-1:free` → `z-ai/glm-5.3:free` → `google/gemma-4-31b-it:free` → `nvidia/nemotron-3.5-lightning:free` → `openrouter/free`. Fails fast on `401`/`403`; logs only `model`, HTTP `status`, and fixed `reason`.
 - **Safety boundary:** `_bounded_result()` trims oversized tool arrays without mutating during iteration; `citations.py` rejects any digit, number word, float, quote, backtick, forbidden XML, forged ref, or mismatched scalar outside `<cite>`.
 
@@ -146,4 +146,5 @@ flowchart LR
 - **Free-tier limits:** Render sleeps (15 min idle), Supabase pauses (7 days idle), OpenRouter free pools hit `429` under burst load. A one-time \$5–\$10 OpenRouter credit raises daily caps and unlocks dedicated low-cost models (e.g., `inclusionai/ling-3.1-flash`).
 - **Parser & analysis bounds:** 10 MB compressed `.xlsx`, 100 MB expanded, 50 sheets, 100k populated rows, 25k transactions per analysis snapshot.
 - **Same-hash idempotency:** Re-uploading an unmodified committed `.xlsx` returns the existing import record; a future "Re-parse with latest parser" action can be added if `parser_version` changes frequently.
+- **Operating vs. non-operating classification (`backend/app/v2/imports/classification.py`):** pure deterministic keyword rule (`BG`, `bank guarantee`, `loan`, `gold loan`, `EMI`, `transfer`/`transferred`, `bank transfer`, `fixed deposit`, `deposit`, `FD`, `RD`, `chitti`/`chit`, `Axis Bank`, `SBI`, `HDFC`, `ICICI`) applied at read time without mutating stored `transactions` or `source_rows`.
 - **Single-workspace UI:** Backend enforces `workspace_members` RLS while the UI omits workspace switching for simplicity.
