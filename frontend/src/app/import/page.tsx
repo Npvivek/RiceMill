@@ -2,19 +2,20 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  ChevronDown, FileSpreadsheet, LoaderCircle, MessageCircle, Search, Sparkles, Table2, Upload, X,
+  BarChart3, ChevronDown, FileSpreadsheet, LoaderCircle, MessageCircle, Search, Sparkles, Table2, Upload, X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { InsightsPanel } from "./insights-panel";
 import { AiAssistant } from "./ai-assistant";
+import { TrendsPanel } from "./trends-panel";
 import {
   getV2Import, listV2Imports, uploadV2Import,
-  type ImportDetail, type ImportPage, type LedgerFilters, type LedgerSort,
+  type CashFlowScope, type ImportDetail, type ImportPage, type LedgerFilters, type LedgerSort,
 } from "@/lib/api/client";
 
 type Phase = "idle" | "uploading" | "parsing" | "backend-cold" | "success" | "error";
-type Tab = "ledger" | "insights" | "chat";
+type Tab = "ledger" | "trends" | "insights" | "chat";
 
 const MAX_FILE_BYTES = 10_485_760;
 const PAGE_SIZE = 50;
@@ -285,9 +286,38 @@ export default function ImportPage() {
   }
 
   const busy = phase === "uploading" || phase === "parsing" || phase === "backend-cold";
-  const hasActiveFilters = Boolean(filters.q || filters.direction || filters.sheet || (filters.sort && filters.sort !== "date_desc"));
+  const activeScope: CashFlowScope = filters.scope ?? "all";
+  const hasActiveFilters = Boolean(
+    filters.q
+      || filters.direction
+      || filters.sheet
+      || (filters.sort && filters.sort !== "date_desc")
+      || activeScope !== "all",
+  );
   const matchingTotal = detail ? (detail.filtered_total ?? detail.total) : 0;
   const totalPages = Math.max(1, Math.ceil(matchingTotal / PAGE_SIZE));
+  const hasScopeSplit = Boolean(detail?.operating_totals && detail?.non_operating_totals);
+  const kpiIncome = detail
+    ? activeScope === "operating" && detail.operating_totals
+      ? detail.operating_totals.income
+      : activeScope === "non_operating" && detail.non_operating_totals
+        ? detail.non_operating_totals.income
+        : detail.import_record.income_total
+    : "0.00";
+  const kpiExpense = detail
+    ? activeScope === "operating" && detail.operating_totals
+      ? detail.operating_totals.expense
+      : activeScope === "non_operating" && detail.non_operating_totals
+        ? detail.non_operating_totals.expense
+        : detail.import_record.expense_total
+    : "0.00";
+  const kpiRowCount = detail
+    ? activeScope === "operating" && detail.operating_totals
+      ? detail.operating_totals.transaction_count
+      : activeScope === "non_operating" && detail.non_operating_totals
+        ? detail.non_operating_totals.transaction_count
+        : detail.import_record.transaction_count
+    : 0;
 
   function jumpToPage(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -436,26 +466,70 @@ export default function ImportPage() {
 
       {detail && !detailLoading && (
         <div className="space-y-4">
+          {detail.import_record.status === "committed" && hasScopeSplit && detail.operating_totals && detail.non_operating_totals && (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div
+                role="group"
+                aria-label="Cash-flow scope"
+                className="inline-flex flex-wrap rounded-lg border border-stone-200 bg-stone-50 p-0.5 dark:border-stone-800 dark:bg-stone-900"
+              >
+                {([
+                  { value: "all", label: "All entries", count: detail.import_record.transaction_count },
+                  { value: "operating", label: "Operating only", count: detail.operating_totals.transaction_count },
+                  { value: "non_operating", label: "Non-operating", count: detail.non_operating_totals.transaction_count },
+                ] as const).map((option) => (
+                  <button
+                    key={option.value}
+                    type="button"
+                    aria-pressed={activeScope === option.value}
+                    onClick={() => updateFilter({ scope: option.value === "all" ? undefined : option.value })}
+                    className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                      activeScope === option.value
+                        ? "bg-white text-stone-900 shadow-sm dark:bg-gray-800 dark:text-stone-100"
+                        : "text-stone-600 hover:text-stone-900 dark:text-stone-400 dark:hover:text-stone-100"
+                    }`}
+                  >
+                    <span>{option.label}</span>
+                    <span className="tabular-nums text-[11px] text-stone-500 dark:text-stone-400">
+                      ({option.count.toLocaleString("en-IN")})
+                    </span>
+                  </button>
+                ))}
+              </div>
+              {activeScope !== "all" && (
+                <p className="text-[11px] text-stone-500 dark:text-stone-400">
+                  Rule-based tag: BG, loan, EMI, deposit, chit, and bank transfers (raw rows unchanged).
+                </p>
+              )}
+            </div>
+          )}
+
           <div className="grid gap-3 sm:grid-cols-3">
             <div className="rounded-xl border border-emerald-200 bg-emerald-50/80 p-4 dark:border-emerald-900/70 dark:bg-emerald-950/30">
-              <p className="text-xs font-medium uppercase tracking-wide text-emerald-800 dark:text-emerald-300">Income</p>
+              <p className="text-xs font-medium uppercase tracking-wide text-emerald-800 dark:text-emerald-300">
+                Income{activeScope !== "all" ? ` · ${activeScope === "operating" ? "Operating" : "Non-op"}` : ""}
+              </p>
               <p className="mt-1 text-xl font-bold tabular-nums text-emerald-950 dark:text-emerald-100">
-                {money(detail.import_record.income_total)}
+                {money(kpiIncome)}
               </p>
             </div>
             <div className="rounded-xl border border-rose-200 bg-rose-50/80 p-4 dark:border-rose-900/70 dark:bg-rose-950/30">
-              <p className="text-xs font-medium uppercase tracking-wide text-rose-800 dark:text-rose-300">Expense</p>
+              <p className="text-xs font-medium uppercase tracking-wide text-rose-800 dark:text-rose-300">
+                Expense{activeScope !== "all" ? ` · ${activeScope === "operating" ? "Operating" : "Non-op"}` : ""}
+              </p>
               <p className="mt-1 text-xl font-bold tabular-nums text-rose-950 dark:text-rose-100">
-                {money(detail.import_record.expense_total)}
+                {money(kpiExpense)}
               </p>
             </div>
             <div className="rounded-xl border border-stone-200 bg-white p-4 dark:border-stone-800 dark:bg-gray-900">
-              <p className="text-xs font-medium uppercase tracking-wide text-stone-500 dark:text-stone-400">Net cash flow</p>
+              <p className="text-xs font-medium uppercase tracking-wide text-stone-500 dark:text-stone-400">
+                Net cash flow{activeScope !== "all" ? ` · ${activeScope === "operating" ? "Operating" : "Non-op"}` : ""}
+              </p>
               <p className="mt-1 text-xl font-bold tabular-nums">
-                {netCashFlow(detail.import_record.income_total, detail.import_record.expense_total)}
+                {netCashFlow(kpiIncome, kpiExpense)}
               </p>
               <p className="mt-0.5 text-[11px] text-stone-500 dark:text-stone-400">
-                {detail.import_record.transaction_count.toLocaleString("en-IN")} committed rows · cash flow is not profit
+                {kpiRowCount.toLocaleString("en-IN")} {activeScope === "all" ? "committed" : activeScope === "operating" ? "operating" : "non-operating"} rows · cash flow is not profit
               </p>
             </div>
           </div>
@@ -516,10 +590,33 @@ export default function ImportPage() {
                   <Table2 className="h-4 w-4" />
                   Ledger
                   <span className="rounded-full bg-white/80 px-2 py-0.5 text-xs tabular-nums text-stone-700 dark:bg-gray-900 dark:text-stone-300">
-                    {detail.import_record.transaction_count.toLocaleString("en-IN")}
+                    {kpiRowCount.toLocaleString("en-IN")}
                   </span>
                 </button>
-                {detail.dataset_version_id && (
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === "trends"}
+                  onClick={() => setActiveTab("trends")}
+                  className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-sm font-medium transition-colors ${
+                    activeTab === "trends"
+                      ? "bg-amber-100 text-amber-950 dark:bg-amber-900/40 dark:text-amber-200"
+                      : "text-stone-600 hover:bg-stone-100 dark:text-stone-400 dark:hover:bg-stone-900"
+                  }`}
+                >
+                  <BarChart3 className="h-4 w-4" />
+                  Trends
+                </button>
+                <div className={activeTab === "trends" ? "block" : "hidden"} role="tabpanel" aria-label="Trends">
+                <TrendsPanel
+                  yearlyTrends={detail.yearly_trends ?? []}
+                  monthlyTrends={detail.monthly_trends ?? []}
+                  scope={activeScope}
+                  formatMoney={money}
+                />
+              </div>
+
+              {detail.dataset_version_id && (
                   <>
                     <button
                       type="button"
@@ -593,6 +690,19 @@ export default function ImportPage() {
                     <option value="expense">Expense</option>
                   </select>
                   <select
+                    aria-label="Filter by cash-flow scope"
+                    value={activeScope}
+                    onChange={(event) => {
+                      const next = event.target.value as CashFlowScope;
+                      updateFilter({ scope: next === "all" ? undefined : next });
+                    }}
+                    className="rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm dark:border-stone-700 dark:bg-gray-950"
+                  >
+                    <option value="all">All scopes</option>
+                    <option value="operating">Operating only</option>
+                    <option value="non_operating">Non-operating</option>
+                  </select>
+                  <select
                     aria-label="Sort transactions"
                     value={filters.sort ?? "date_desc"}
                     onChange={(event) => updateFilter({ sort: event.target.value as LedgerSort })}
@@ -653,7 +763,17 @@ export default function ImportPage() {
                               }`}
                             >
                               <td className="whitespace-nowrap px-3 py-2.5 tabular-nums">{row.transaction_date}</td>
-                              <td className="px-3 py-2.5">{row.description}</td>
+                              <td className="px-3 py-2.5">
+                                {row.description}
+                                {row.cash_flow_scope === "non_operating" && (
+                                  <span
+                                    className="ml-2 inline-block rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-900 dark:bg-amber-950/60 dark:text-amber-200"
+                                    title="Matched non-operating keyword rule (BG, loan, EMI, deposit, chit, or bank transfer)"
+                                  >
+                                    Non-op
+                                  </span>
+                                )}
+                              </td>
                               <td className="whitespace-nowrap px-3 py-2.5 capitalize">
                                 <span className={`inline-block rounded-full px-2 py-0.5 text-xs font-medium ${
                                   row.direction === "income"
@@ -731,6 +851,15 @@ export default function ImportPage() {
                     </Button>
                   </div>
                 </div>
+              </div>
+
+              <div className={activeTab === "trends" ? "block" : "hidden"} role="tabpanel" aria-label="Trends">
+                <TrendsPanel
+                  yearlyTrends={detail.yearly_trends ?? []}
+                  monthlyTrends={detail.monthly_trends ?? []}
+                  scope={activeScope}
+                  formatMoney={money}
+                />
               </div>
 
               {detail.dataset_version_id && (

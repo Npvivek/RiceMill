@@ -77,9 +77,15 @@ class UnusualArgs(Args):
     multiplier: str = "3"
 
 
+class PeriodTrendArgs(Args):
+    granularity: Literal["year", "month"] = "year"
+    scope: Literal["all", "operating", "non_operating"] = "all"
+
+
 TOOL_MODELS: dict[str, type[Args]] = {
     "get_data_quality": Args,
     "summarize_cash_flow": DateRangeArgs,
+    "summarize_by_period": PeriodTrendArgs,
     "compare_periods": CompareArgs,
     "breakdown_by_category": DateRangeArgs,
     "get_transactions": TransactionsArgs,
@@ -92,6 +98,7 @@ def tool_definitions() -> list[dict[str, Any]]:
     descriptions = {
         "get_data_quality": "Count committed and excluded rows; check whether the dataset is ready.",
         "summarize_cash_flow": "Compute income, expense, and net cash flow for an inclusive date range.",
+        "summarize_by_period": "Group income, expense, and net cash flow by year or month, optionally filtered by scope (all, operating, non_operating).",
         "compare_periods": "Compare equal-length periods using deterministic cash-flow arithmetic.",
         "breakdown_by_category": "Get bounded direction/category amounts for a date range.",
         "get_transactions": (
@@ -126,6 +133,9 @@ class ToolDispatcher:
         if name == "summarize_cash_flow":
             assert isinstance(args, DateRangeArgs)
             return self.tools.summarize_cash_flow(version, (args.start, args.end))
+        if name == "summarize_by_period":
+            assert isinstance(args, PeriodTrendArgs)
+            return self.tools.summarize_by_period(version, args.granularity, args.scope)
         if name == "compare_periods":
             assert isinstance(args, CompareArgs)
             return self.tools.compare_periods(version, (args.baseline_start, args.baseline_end),

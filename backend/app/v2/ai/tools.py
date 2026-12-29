@@ -7,8 +7,10 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 from uuid import UUID
+
+from app.v2.imports.classification import CashFlowScope, matches_cash_flow_scope
 
 MAX_ROWS = 25_000
 MAX_PAGE = 100
@@ -171,6 +173,33 @@ class AnalysisTools:
         candidates.sort(key=lambda item: (item["date"], item["source_refs"]))
         return {"candidates": candidates[:50], "truncated": len(candidates) > 50,
                 "limitation": "Matching entries are candidates, not confirmed duplicate payments."}
+
+    def summarize_by_period(
+        self,
+        version_id: UUID,
+        granularity: Literal["year", "month"] = "year",
+        scope: CashFlowScope = "all",
+    ) -> dict[str, Any]:
+        if granularity not in ("year", "month") or scope not in ("all", "operating", "non_operating"):
+            raise AnalysisInputError("Invalid trend granularity or scope.")
+        data = self._snapshot(version_id)
+        buckets: dict[str, list[LedgerRow]] = defaultdict(list)
+        for row in data.rows:
+            if not matches_cash_flow_scope(row.description, scope):
+                continue
+            key = (f"{row.transaction_date.year:04d}" if granularity == "year"
+                   else f"{row.transaction_date.year:04d}-{row.transaction_date.month:02d}")
+            buckets[key].append(row)
+        ordered = sorted(buckets.items())
+        truncated = len(ordered) > 24
+        selected = ordered[-24:] if granularity == "month" else ordered[:24]
+        return {
+            "granularity": granularity,
+            "scope": scope,
+            "periods": [{"period": key, **_totals(tuple(rows))} for key, rows in selected],
+            "truncated": truncated,
+            "limitation": "Cash flow is not profit; non-operating tags use deterministic keyword rules.",
+        }
 
     def find_unusual_entries(self, version_id: UUID, method_parameters: dict[str, str]) -> dict[str, Any]:
         if set(method_parameters) - {"multiplier"}:

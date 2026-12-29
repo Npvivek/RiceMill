@@ -11,6 +11,8 @@ from uuid import UUID
 Direction = Literal["income", "expense"]
 ImportStatus = Literal["staged", "committed", "failed"]
 ValueSource = Literal["literal", "formula_evaluated", "formula_cached"]
+CashFlowScope = Literal["all", "operating", "non_operating"]
+RowCashFlowScope = Literal["operating", "non_operating"]
 RawCell = str | int | bool | None
 
 
@@ -101,6 +103,27 @@ class TransactionRecord:
     amount: Decimal
     category: str
     value_source: ValueSource = "literal"
+    cash_flow_scope: RowCashFlowScope = "operating"
+
+
+@dataclass(frozen=True)
+class ScopeTotals:
+    income: Decimal
+    expense: Decimal
+    net: Decimal
+    transaction_count: int
+
+
+@dataclass(frozen=True)
+class PeriodTrendItem:
+    period: str
+    income: Decimal
+    expense: Decimal
+    net: Decimal
+    transaction_count: int
+    operating_income: Decimal = Decimal("0.00")
+    operating_expense: Decimal = Decimal("0.00")
+    operating_net: Decimal = Decimal("0.00")
 
 
 @dataclass(frozen=True)
@@ -124,3 +147,7 @@ class ImportDetail:
     excluded_summary: tuple[ExcludedSummaryItem, ...] = ()
     available_sheets: tuple[str, ...] = ()
     filtered_total: int | None = None
+    operating_totals: ScopeTotals | None = None
+    non_operating_totals: ScopeTotals | None = None
+    yearly_trends: tuple[PeriodTrendItem, ...] = ()
+    monthly_trends: tuple[PeriodTrendItem, ...] = ()

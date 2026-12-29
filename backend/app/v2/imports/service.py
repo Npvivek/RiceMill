@@ -17,9 +17,11 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from app.v2.imports.classification import classify_cash_flow_scope, matches_cash_flow_scope
 from app.v2.imports.models import (
-    Direction, ExcludedSummaryItem, ImportDetail, ImportFailure, ImportPage, ImportResult, ImportStatus,
-    ParsedWorkbook, ParseError, SortOrder, TransactionRecord,
+    CashFlowScope, Direction, ExcludedSummaryItem, ImportDetail, ImportFailure, ImportPage,
+    ImportResult, ImportStatus, ParsedWorkbook, ParseError, PeriodTrendItem, ScopeTotals,
+    SortOrder, TransactionRecord,
 )
 from app.v2.imports.parser import MAX_COMPRESSED_BYTES, classify_transaction_formula, parse_workbook
 
@@ -59,7 +61,8 @@ class ImportRepository(Protocol):
     def detail(self, user_id: UUID, import_id: UUID, page: int, page_size: int,
                focus_transaction_id: UUID | None = None,
                q: str | None = None, direction: Direction | None = None,
-               sheet: str | None = None, sort: SortOrder = "date_desc") -> ImportDetail:
+               sheet: str | None = None, sort: SortOrder = "date_desc",
+               scope: CashFlowScope = "all") -> ImportDetail:
         """Return a scoped import and one filtered transaction page or raise 404."""
 
 
@@ -277,7 +280,8 @@ class PostgresImportRepository:
     def detail(self, user_id: UUID, import_id: UUID, page: int, page_size: int,
                focus_transaction_id: UUID | None = None,
                q: str | None = None, direction: Direction | None = None,
-               sheet: str | None = None, sort: SortOrder = "date_desc") -> ImportDetail:
+               sheet: str | None = None, sort: SortOrder = "date_desc",
+               scope: CashFlowScope = "all") -> ImportDetail:
         order_sql = SORT_CLAUSES.get(sort, SORT_CLAUSES["date_desc"])
         where_parts = ["v.import_id = :import_id", "t.workspace_id = :workspace_id"]
         with self._session(user_id) as session:
@@ -302,6 +306,10 @@ class PostgresImportRepository:
                 order by version_number desc limit 1
             """), {"import_id": import_id, "workspace_id": workspace_id}).scalar_one_or_none()
             available_sheets: tuple[str, ...] = ()
+            operating_totals = ScopeTotals(Decimal("0.00"), Decimal("0.00"), Decimal("0.00"), 0)
+            non_operating_totals = ScopeTotals(Decimal("0.00"), Decimal("0.00"), Decimal("0.00"), 0)
+            yearly_trends: tuple[PeriodTrendItem, ...] = ()
+            monthly_trends: tuple[PeriodTrendItem, ...] = ()
             if version_id is not None:
                 sheet_rows = session.execute(text("""
                     select distinct s.sheet_name
@@ -311,34 +319,137 @@ class PostgresImportRepository:
                     order by s.sheet_name
                 """), {"version_id": version_id, "workspace_id": workspace_id}).scalars().all()
                 available_sheets = tuple(sheet_rows)
-            filtered_total = int(session.execute(text(f"""
-                select count(*) from public.transactions t
-                join public.source_rows s on s.id = t.source_row_id
-                join public.dataset_versions v on v.id = t.dataset_version_id
-                where {where_sql}
-            """), params).scalar_one())
-            if focus_transaction_id is not None:
-                offset = session.execute(text(f"""
-                    select position from (
-                      select t.id, row_number() over (order by {order_sql}) - 1 as position
-                      from public.transactions t
-                      join public.source_rows s on s.id = t.source_row_id
-                      join public.dataset_versions v on v.id = t.dataset_version_id
-                      where {where_sql}
-                    ) ranked where id = :focus_id
-                """), {**params, "focus_id": focus_transaction_id}).scalar_one_or_none()
-                if offset is None:
-                    raise ImportFailure("transaction_not_found", "Source transaction not found in this import.", 404)
-                page = int(offset) // page_size + 1
-            rows = session.execute(text(f"""
-                select t.id, s.sheet_name, s.row_number, s.raw_cells, t.transaction_date, t.description,
-                       t.direction, t.amount, t.category
-                from public.transactions t
-                join public.source_rows s on s.id = t.source_row_id
-                join public.dataset_versions v on v.id = t.dataset_version_id
-                where {where_sql}
-                order by {order_sql} limit :limit offset :offset
-            """), {**params, "limit": page_size, "offset": (page - 1) * page_size}).mappings().all()
+                all_meta = session.execute(text("""
+                    select t.transaction_date, t.direction, t.amount, t.description
+                    from public.transactions t
+                    where t.dataset_version_id = :version_id and t.workspace_id = :workspace_id
+                """), {"version_id": version_id, "workspace_id": workspace_id}).mappings().all()
+                op_inc = op_exp = non_inc = non_exp = Decimal("0.00")
+                op_cnt = non_cnt = 0
+                year_acc: dict[str, list[Decimal | int]] = {}
+                month_acc: dict[str, list[Decimal | int]] = {}
+                for mrow in all_meta:
+                    amt = Decimal(mrow["amount"])
+                    row_scope = classify_cash_flow_scope(mrow["description"])
+                    is_inc = mrow["direction"] == "income"
+                    yk = f"{mrow['transaction_date'].year:04d}"
+                    mk = f"{mrow['transaction_date'].year:04d}-{mrow['transaction_date'].month:02d}"
+                    yb = year_acc.setdefault(yk, [Decimal("0.00"), Decimal("0.00"), 0, Decimal("0.00"), Decimal("0.00")])
+                    mb = month_acc.setdefault(mk, [Decimal("0.00"), Decimal("0.00"), 0, Decimal("0.00"), Decimal("0.00")])
+                    yb[2] = int(yb[2]) + 1
+                    mb[2] = int(mb[2]) + 1
+                    if is_inc:
+                        yb[0] = Decimal(yb[0]) + amt
+                        mb[0] = Decimal(mb[0]) + amt
+                    else:
+                        yb[1] = Decimal(yb[1]) + amt
+                        mb[1] = Decimal(mb[1]) + amt
+                    if row_scope == "operating":
+                        op_cnt += 1
+                        if is_inc:
+                            op_inc += amt
+                            yb[3] = Decimal(yb[3]) + amt
+                            mb[3] = Decimal(mb[3]) + amt
+                        else:
+                            op_exp += amt
+                            yb[4] = Decimal(yb[4]) + amt
+                            mb[4] = Decimal(mb[4]) + amt
+                    else:
+                        non_cnt += 1
+                        if is_inc:
+                            non_inc += amt
+                        else:
+                            non_exp += amt
+                operating_totals = ScopeTotals(op_inc, op_exp, op_inc - op_exp, op_cnt)
+                non_operating_totals = ScopeTotals(non_inc, non_exp, non_inc - non_exp, non_cnt)
+                yearly_trends = tuple(
+                    PeriodTrendItem(
+                        period=k,
+                        income=Decimal(v[0]),
+                        expense=Decimal(v[1]),
+                        net=Decimal(v[0]) - Decimal(v[1]),
+                        transaction_count=int(v[2]),
+                        operating_income=Decimal(v[3]),
+                        operating_expense=Decimal(v[4]),
+                        operating_net=Decimal(v[3]) - Decimal(v[4]),
+                    )
+                    for k, v in sorted(year_acc.items())
+                )
+                monthly_trends = tuple(
+                    PeriodTrendItem(
+                        period=k,
+                        income=Decimal(v[0]),
+                        expense=Decimal(v[1]),
+                        net=Decimal(v[0]) - Decimal(v[1]),
+                        transaction_count=int(v[2]),
+                        operating_income=Decimal(v[3]),
+                        operating_expense=Decimal(v[4]),
+                        operating_net=Decimal(v[3]) - Decimal(v[4]),
+                    )
+                    for k, v in sorted(month_acc.items())[-36:]
+                )
+            if scope == "all":
+                filtered_total = int(session.execute(text(f"""
+                    select count(*) from public.transactions t
+                    join public.source_rows s on s.id = t.source_row_id
+                    join public.dataset_versions v on v.id = t.dataset_version_id
+                    where {where_sql}
+                """), params).scalar_one())
+                if focus_transaction_id is not None:
+                    offset = session.execute(text(f"""
+                        select position from (
+                          select t.id, row_number() over (order by {order_sql}) - 1 as position
+                          from public.transactions t
+                          join public.source_rows s on s.id = t.source_row_id
+                          join public.dataset_versions v on v.id = t.dataset_version_id
+                          where {where_sql}
+                        ) ranked where id = :focus_id
+                    """), {**params, "focus_id": focus_transaction_id}).scalar_one_or_none()
+                    if offset is None:
+                        raise ImportFailure("transaction_not_found", "Source transaction not found in this import.", 404)
+                    page = int(offset) // page_size + 1
+                rows = session.execute(text(f"""
+                    select t.id, s.sheet_name, s.row_number, s.raw_cells, t.transaction_date, t.description,
+                           t.direction, t.amount, t.category
+                    from public.transactions t
+                    join public.source_rows s on s.id = t.source_row_id
+                    join public.dataset_versions v on v.id = t.dataset_version_id
+                    where {where_sql}
+                    order by {order_sql} limit :limit offset :offset
+                """), {**params, "limit": page_size, "offset": (page - 1) * page_size}).mappings().all()
+            else:
+                ordered_candidates = session.execute(text(f"""
+                    select t.id, t.description
+                    from public.transactions t
+                    join public.source_rows s on s.id = t.source_row_id
+                    join public.dataset_versions v on v.id = t.dataset_version_id
+                    where {where_sql}
+                    order by {order_sql}
+                """), params).mappings().all()
+                matched_ids = [item["id"] for item in ordered_candidates
+                               if matches_cash_flow_scope(item["description"], scope)]
+                filtered_total = len(matched_ids)
+                if focus_transaction_id is not None:
+                    try:
+                        pos = matched_ids.index(focus_transaction_id)
+                    except ValueError as error:
+                        raise ImportFailure("transaction_not_found",
+                                            "Source transaction not found in this import.", 404) from error
+                    page = pos // page_size + 1
+                start_idx = (page - 1) * page_size
+                page_ids = matched_ids[start_idx:start_idx + page_size]
+                if page_ids:
+                    fetched = session.execute(text("""
+                        select t.id, s.sheet_name, s.row_number, s.raw_cells, t.transaction_date, t.description,
+                               t.direction, t.amount, t.category
+                        from public.transactions t
+                        join public.source_rows s on s.id = t.source_row_id
+                        where t.workspace_id = :workspace_id and t.id = any(cast(:ids as uuid[]))
+                    """), {"workspace_id": workspace_id, "ids": [str(item) for item in page_ids]}).mappings().all()
+                    by_id = {item["id"]: item for item in fetched}
+                    rows = [by_id[item_id] for item_id in page_ids if item_id in by_id]
+                else:
+                    rows = []
             transactions = tuple(TransactionRecord(
                 id=row["id"], source_sheet=row["sheet_name"], source_row=row["row_number"],
                 transaction_date=row["transaction_date"], description=row["description"],
@@ -348,6 +459,7 @@ class PostgresImportRepository:
                     row["raw_cells"] if isinstance(row["raw_cells"], dict) else {},
                     Decimal(row["amount"]),
                 ),
+                cash_flow_scope=classify_cash_flow_scope(row["description"]),
             ) for row in rows)
             excluded_summary: tuple[ExcludedSummaryItem, ...] = ()
             if version_id is not None:
@@ -363,7 +475,8 @@ class PostgresImportRepository:
                     for item in grouped
                 )
             return ImportDetail(summary, transactions, page, page_size, summary.transaction_count,
-                                version_id, excluded_summary, available_sheets, filtered_total)
+                                version_id, excluded_summary, available_sheets, filtered_total,
+                                operating_totals, non_operating_totals, yearly_trends, monthly_trends)
 
 
 class ImportService:
@@ -421,12 +534,14 @@ class ImportService:
     def get_import(self, user_id: UUID, import_id: UUID, page: int, page_size: int,
                    focus_transaction_id: UUID | None = None,
                    q: str | None = None, direction: Direction | None = None,
-                   sheet: str | None = None, sort: SortOrder = "date_desc") -> ImportDetail:
+                   sheet: str | None = None, sort: SortOrder = "date_desc",
+                   scope: CashFlowScope = "all") -> ImportDetail:
         """Read one import and one filtered transaction page, hiding foreign IDs as 404."""
         try:
-            if focus_transaction_id is None and q is None and direction is None and sheet is None and sort == "date_desc":
+            if (focus_transaction_id is None and q is None and direction is None
+                    and sheet is None and sort == "date_desc" and scope == "all"):
                 return self._repository.detail(user_id, import_id, page, page_size)
             return self._repository.detail(user_id, import_id, page, page_size, focus_transaction_id,
-                                           q=q, direction=direction, sheet=sheet, sort=sort)
+                                           q=q, direction=direction, sheet=sheet, sort=sort, scope=scope)
         except SQLAlchemyError as error:
             raise ImportFailure("database_unavailable", "The import database is unavailable.", 503, True) from error

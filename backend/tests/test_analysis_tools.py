@@ -83,6 +83,7 @@ def test_each_tool_rechecks_authorized_committed_version():
         lambda: tools.get_transactions(VERSION),
         lambda: tools.find_duplicate_candidates(VERSION),
         lambda: tools.find_unusual_entries(VERSION, {}),
+        lambda: tools.summarize_by_period(VERSION, "year", "all"),
     )
     for call in calls:
         with pytest.raises(PermissionError):
@@ -113,3 +114,34 @@ def test_get_transactions_query_filter_returns_exact_count_and_totals():
     assert result["matching_income"] == "100.00"
     assert result["matching_expense"] == "25.00"
     assert result["matching_net"] == "75.00"
+
+
+def test_summarize_by_period_groups_exact_decimal_with_scope_filter():
+    rows = [
+        LedgerRow(uuid4(), uuid4(), date(2024, 1, 10), "Rice bran sale", "income",
+                  Decimal("100.10"), "Rice bran", "Revenue", 2),
+        LedgerRow(uuid4(), uuid4(), date(2024, 1, 15), "BG margin", "income",
+                  Decimal("500.00"), "Other", "Revenue", 3),
+        LedgerRow(uuid4(), uuid4(), date(2024, 2, 5), "Diesel", "expense",
+                  Decimal("20.05"), "Fuel", "Summary", 4),
+        LedgerRow(uuid4(), uuid4(), date(2025, 3, 1), "Gold Loan repayment", "expense",
+                  Decimal("50.00"), "Other", "Summary", 5),
+    ]
+    tools = AnalysisTools(SeededReader(rows), USER)
+    yearly_all = tools.summarize_by_period(VERSION, "year", "all")
+    assert [p["period"] for p in yearly_all["periods"]] == ["2024", "2025"]
+    assert yearly_all["periods"][0]["income"] == "600.10"
+    assert yearly_all["periods"][0]["expense"] == "20.05"
+    assert yearly_all["periods"][0]["net_cash_flow"] == "580.05"
+    yearly_op = tools.summarize_by_period(VERSION, "year", "operating")
+    assert [p["period"] for p in yearly_op["periods"]] == ["2024"]
+    assert yearly_op["periods"][0]["income"] == "100.10"
+    assert yearly_op["periods"][0]["expense"] == "20.05"
+    monthly_non = tools.summarize_by_period(VERSION, "month", "non_operating")
+    assert [p["period"] for p in monthly_non["periods"]] == ["2024-01", "2025-03"]
+    assert monthly_non["periods"][0]["income"] == "500.00"
+    assert monthly_non["periods"][1]["expense"] == "50.00"
+    with pytest.raises(AnalysisInputError):
+        tools.summarize_by_period(VERSION, "week", "all")  # type: ignore[arg-type]
+    with pytest.raises(AnalysisInputError):
+        tools.summarize_by_period(VERSION, "year", "bad")  # type: ignore[arg-type]

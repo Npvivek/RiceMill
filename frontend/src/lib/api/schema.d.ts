@@ -501,6 +501,13 @@ export interface components {
              */
             filtered_total: number;
             import_record: components["schemas"]["ImportSummaryResponse"];
+            /**
+             * Monthly Trends
+             * @default []
+             */
+            monthly_trends: components["schemas"]["PeriodTrendItemResponse"][];
+            non_operating_totals?: components["schemas"]["ScopeTotalsResponse"] | null;
+            operating_totals?: components["schemas"]["ScopeTotalsResponse"] | null;
             /** Page */
             page: number;
             /** Page Size */
@@ -509,6 +516,11 @@ export interface components {
             total: number;
             /** Transactions */
             transactions: components["schemas"]["TransactionResponse"][];
+            /**
+             * Yearly Trends
+             * @default []
+             */
+            yearly_trends: components["schemas"]["PeriodTrendItemResponse"][];
         };
         /** ImportErrorResponse */
         ImportErrorResponse: {
@@ -561,6 +573,36 @@ export interface components {
             /** Transaction Count */
             transaction_count: number;
         };
+        /** PeriodTrendItemResponse */
+        PeriodTrendItemResponse: {
+            /** Expense */
+            expense: string;
+            /** Income */
+            income: string;
+            /** Net */
+            net: string;
+            /** Operating Expense */
+            operating_expense: string;
+            /** Operating Income */
+            operating_income: string;
+            /** Operating Net */
+            operating_net: string;
+            /** Period */
+            period: string;
+            /** Transaction Count */
+            transaction_count: number;
+        };
+        /** ScopeTotalsResponse */
+        ScopeTotalsResponse: {
+            /** Expense */
+            expense: string;
+            /** Income */
+            income: string;
+            /** Net */
+            net: string;
+            /** Transaction Count */
+            transaction_count: number;
+        };
         /** SendMessageRequest */
         SendMessageRequest: {
             /** Content */
@@ -600,6 +642,11 @@ export interface components {
         TransactionResponse: {
             /** Amount */
             amount: string;
+            /**
+             * Cash Flow Scope
+             * @default operating
+             */
+            cash_flow_scope: string;
             /** Category */
             category: string;
             /** Description */
@@ -1144,6 +1191,7 @@ export interface operations {
                 direction?: ("income" | "expense") | null;
                 sheet?: string | null;
                 sort?: "date_desc" | "date_asc" | "amount_desc" | "amount_asc";
+                scope?: "all" | "operating" | "non_operating";
             };
             header?: never;
             path: {
