@@ -5,11 +5,12 @@ import { ArrowUpRight, ChevronDown, LoaderCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   cancelV2AnalysisRun, createV2AnalysisRun, getV2AnalysisRun, listV2AnalysisRuns,
-  type AnalysisRun, type FindingEvidence,
+  type AnalysisRun, type CashFlowScope, type FindingEvidence,
 } from "@/lib/api/client";
 
 type Props = {
   versionId: string;
+  scope: CashFlowScope;
   formatMoney: (value: string) => string;
   onEvidenceClick: (transactionId: string) => Promise<void>;
   onFindingsCountChange?: (count: number | null) => void;
@@ -97,7 +98,7 @@ function groupFindings(run: AnalysisRun, formatMoney: (value: string) => string)
   return Array.from(groups.values());
 }
 
-export function InsightsPanel({ versionId, formatMoney, onEvidenceClick, onFindingsCountChange }: Props) {
+export function InsightsPanel({ versionId, scope, formatMoney, onEvidenceClick, onFindingsCountChange }: Props) {
   const [run, setRun] = useState<AnalysisRun | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -192,6 +193,20 @@ export function InsightsPanel({ versionId, formatMoney, onEvidenceClick, onFindi
     [run, formatMoney],
   );
 
+  const visibleGroups = useMemo(() => {
+    if (scope === "all") return grouped;
+    return grouped
+      .map((group) => {
+        if (group.type === "observation") return group;
+        const matchingEvidence = group.evidence.filter(
+          (row) => (row.cash_flow_scope ?? "operating") === scope,
+        );
+        if (group.evidence.length > 0 && matchingEvidence.length === 0) return null;
+        return { ...group, evidence: matchingEvidence };
+      })
+      .filter((group): group is GroupedFinding => group !== null);
+  }, [grouped, scope]);
+
   const expired = run?.status === "running" && run.active_lease_until
     && new Date(run.active_lease_until).getTime() < Date.now();
   const retry = !run || ((run.status === "failed" || run.status === "partial" || expired)
@@ -237,7 +252,7 @@ export function InsightsPanel({ versionId, formatMoney, onEvidenceClick, onFindi
               ? <span className="text-rose-700 dark:text-rose-400">{run.error_message || "Analysis failed. Retry to resume."}</span>
               : run.status === "cancelled"
                 ? "Analysis cancelled."
-                : `${run.status === "partial" ? "Partial" : "Completed"} · ${run.findings.length} findings across ${grouped.length} ${grouped.length === 1 ? "group" : "groups"}`}
+                : `${run.status === "partial" ? "Partial" : "Completed"} · ${run.findings.length} findings across ${visibleGroups.length} visible ${visibleGroups.length === 1 ? "group" : "groups"}${scope !== "all" ? ` (filtered: ${scope === "operating" ? "operating" : "non-operating"})` : ""}`}
         </p>
       )}
 
@@ -249,9 +264,9 @@ export function InsightsPanel({ versionId, formatMoney, onEvidenceClick, onFindi
       )}
 
       {run && (run.status === "completed" || run.status === "partial") && (
-        grouped.length ? (
+        visibleGroups.length ? (
           <ul className="space-y-3">
-            {grouped.map((group) => {
+            {visibleGroups.map((group) => {
               const totalCount = group.evidence.length + group.fallbackIds.length;
               return (
                 <li key={group.key} className="rounded-xl border border-stone-200 bg-white p-4 dark:border-stone-800 dark:bg-gray-900">
@@ -307,7 +322,14 @@ export function InsightsPanel({ versionId, formatMoney, onEvidenceClick, onFindi
                             {group.evidence.map((row) => (
                               <tr key={row.id} className="hover:bg-amber-50/50 dark:hover:bg-amber-950/20">
                                 <td className="whitespace-nowrap px-3 py-2 tabular-nums">{row.transaction_date}</td>
-                                <td className="max-w-[260px] truncate px-3 py-2" title={row.description}>{row.description}</td>
+                                <td className="max-w-[260px] truncate px-3 py-2" title={row.description}>
+                                  {row.description}
+                                  {row.cash_flow_scope === "non_operating" && (
+                                    <span className="ml-2 inline-block rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-900 dark:bg-amber-950/60 dark:text-amber-200">
+                                      Non-op
+                                    </span>
+                                  )}
+                                </td>
                                 <td className="px-3 py-2 capitalize">{row.direction}</td>
                                 <td className="whitespace-nowrap px-3 py-2 text-right font-medium tabular-nums">
                                   {formatMoney(row.amount)}
@@ -351,7 +373,11 @@ export function InsightsPanel({ versionId, formatMoney, onEvidenceClick, onFindi
             })}
           </ul>
         ) : (
-          <p className="text-sm text-stone-600 dark:text-stone-400">No supported findings for this workbook.</p>
+          <p className="text-sm text-stone-600 dark:text-stone-400">
+            {scope === "all"
+              ? "No supported findings for this workbook."
+              : "No findings match the selected cash-flow scope."}
+          </p>
         )
       )}
     </section>

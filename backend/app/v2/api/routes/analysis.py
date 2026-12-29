@@ -26,6 +26,7 @@ class FindingEvidenceResponse(BaseModel):
     source_sheet: str
     source_row: int
     value_source: str = "literal"
+    cash_flow_scope: str = "operating"
 
 
 class FindingResponse(BaseModel):

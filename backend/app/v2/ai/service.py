@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 from app.v2.ai.graph import MAX_ACTIVE_SECONDS, DeterministicNodes, AnalysisState, build_analysis_graph
 from app.v2.ai.tools import AnalysisTools, DatasetSnapshot, LedgerRow
 from app.v2.checkpoints import put_checkpoint
+from app.v2.imports.classification import classify_cash_flow_scope
 from app.v2.imports.models import ImportFailure
 from app.v2.imports.parser import classify_transaction_formula
 from app.v2.imports.service import PostgresImportRepository
@@ -165,6 +166,7 @@ class PostgresAnalysisRepository:
                     "value_source": classify_transaction_formula(
                         ev["raw_cells"] if isinstance(ev["raw_cells"], dict) else {}, amount,
                     ),
+                    "cash_flow_scope": classify_cash_flow_scope(ev["description"]),
                 }
         for finding in result["findings"]:
             finding["evidence"] = [

@@ -92,7 +92,9 @@ sequenceDiagram
 | `GET /v2/me` | Authenticated user identity |
 | `GET /v2/workspaces`, `GET /v2/workspaces/{id}` | Membership-scoped workspace lookup |
 | `POST /v2/imports`, `GET /v2/imports` | Upload/deduplicate `.xlsx`, list paginated imports |
-| `GET /v2/imports/{id}` | Paginated ledger with optional `q`, `direction`, `sheet`, `scope` (`all`/`operating`/`non_operating`), allowlisted `sort`, `focus_transaction_id`, `excluded_summary`, `available_sheets`, `filtered_total`, `operating_totals`, `non_operating_totals`, `yearly_trends`, `monthly_trends` (most recent 36 populated months), `value_source`, and `cash_flow_scope` |
+| `GET /v2/imports/{id}` | Paginated ledger (latest committed `dataset_version`) with optional `q`, `direction`, `sheet`, `category`, `scope`, allowlisted `sort`, `focus_transaction_id`, `excluded_summary`, `available_sheets`, `filtered_total`, `operating_totals`, `non_operating_totals`, `yearly_trends`, `monthly_trends`, `category_breakdown`, `date_outlier_years`, `date_outlier_count`, `value_source`, and `cash_flow_scope` |
+| `GET /v2/imports/{id}/export.csv` | Filtered CSV download (max 25k rows, formula-injection escaping, `Cache-Control: no-store`) |
+| `POST /v2/imports/{id}/reparse` | Re-download stored `.xlsx` with user JWT and append a new committed `dataset_version` (uploader only; history preserved) |
 | `POST /v2/datasets/{version_id}/analysis-runs` | Start or reclaim expired deterministic Insights run (max 3 attempts) |
 | `GET /v2/analysis-runs`, `GET /v2/analysis-runs/{id}` | Fetch runs + findings + inline `evidence` transaction previews |
 | `POST /v2/analysis-runs/{id}/cancel` | Cancel active run |
@@ -145,6 +147,6 @@ flowchart LR
 
 - **Free-tier limits:** Render sleeps (15 min idle), Supabase pauses (7 days idle), OpenRouter free pools hit `429` under burst load. A one-time \$5–\$10 OpenRouter credit raises daily caps and unlocks dedicated low-cost models (e.g., `inclusionai/ling-3.1-flash`).
 - **Parser & analysis bounds:** 10 MB compressed `.xlsx`, 100 MB expanded, 50 sheets, 100k populated rows, 25k transactions per analysis snapshot.
-- **Same-hash idempotency:** Re-uploading an unmodified committed `.xlsx` returns the existing import record; a future "Re-parse with latest parser" action can be added if `parser_version` changes frequently.
+- **Same-hash idempotency & versioned re-parse:** Re-uploading an unmodified committed `.xlsx` returns the existing import record; clicking **Re-parse** (`POST /v2/imports/{id}/reparse`) appends a new committed `dataset_version` (`version_number + 1`) while `_summary()`, `detail()`, and `export.csv` scope strictly to the latest committed version.
 - **Operating vs. non-operating classification (`backend/app/v2/imports/classification.py`):** pure deterministic keyword rule (`BG`, `bank guarantee`, `loan`, `gold loan`, `EMI`, `transfer`/`transferred`, `bank transfer`, `fixed deposit`, `deposit`, `FD`, `RD`, `chitti`/`chit`, `Axis Bank`, `SBI`, `HDFC`, `ICICI`) applied at read time without mutating stored `transactions` or `source_rows`.
 - **Single-workspace UI:** Backend enforces `workspace_members` RLS while the UI omits workspace switching for simplicity.
