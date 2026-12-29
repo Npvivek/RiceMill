@@ -607,16 +607,7 @@ export default function ImportPage() {
                   <BarChart3 className="h-4 w-4" />
                   Trends
                 </button>
-                <div className={activeTab === "trends" ? "block" : "hidden"} role="tabpanel" aria-label="Trends">
-                <TrendsPanel
-                  yearlyTrends={detail.yearly_trends ?? []}
-                  monthlyTrends={detail.monthly_trends ?? []}
-                  scope={activeScope}
-                  formatMoney={money}
-                />
-              </div>
-
-              {detail.dataset_version_id && (
+                {detail.dataset_version_id && (
                   <>
                     <button
                       type="button"
