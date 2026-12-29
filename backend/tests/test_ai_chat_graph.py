@@ -161,3 +161,78 @@ def test_cash_flow_totals_require_start_and_end_citations_and_inject_dataset_met
     assert "2026-09-20 to 2026-09-20" in prompts[0]
     assert result.kind == "normal"
     assert [seg.ref for seg in result.segments if seg.ref] == ["T1.start", "T1.end", "T1.expense"]
+
+
+def test_keyword_count_retries_after_quoted_keyword_and_cites_totals() -> None:
+    class BranReader:
+        def load(self, user_id, version_id):
+            from app.v2.ai.tools import DatasetSnapshot, LedgerRow
+            from datetime import date
+            from decimal import Decimal
+            rows = (
+                LedgerRow(uuid4(), uuid4(), date(2025, 1, 10), "Rice bran sale", "income",
+                          Decimal("200.00"), "Rice bran", "Revenue", 2),
+                LedgerRow(uuid4(), uuid4(), date(2025, 1, 11), "Bran loading", "expense",
+                          Decimal("50.00"), "Labour", "Summary", 3),
+                LedgerRow(uuid4(), uuid4(), date(2025, 1, 12), "Diesel", "expense",
+                          Decimal("80.00"), "Fuel", "Summary", 4),
+            )
+            return DatasetSnapshot(version_id, uuid4(), rows, 0, 0)
+
+    from app.v2.ai.tools import AnalysisTools
+    bran_dispatcher = ToolDispatcher(AnalysisTools(BranReader(), uuid4()), uuid4())
+    prompts_seen: list[str] = []
+
+    class BranModel:
+        def __init__(self) -> None:
+            self.step = 0
+
+        def complete(self, messages, tools, tool_choice):
+            self.step += 1
+            prompts_seen.append(str(messages[-1]["content"]))
+            if self.step == 1:
+                return ModelReply("", (ModelToolCall("q1", "get_transactions",
+                                                     {"filters": {"query": "bran"}, "limit": 20}),))
+            if self.step == 2:
+                return ModelReply('Found <cite ref="T1.total">2</cite> entries for "bran".', ())
+            return ModelReply(
+                'Found <cite ref="T1.total">2</cite> matching bran entries '
+                '(income ₹<cite ref="T1.matching_income">200.00</cite>, '
+                'expense ₹<cite ref="T1.matching_expense">50.00</cite>, '
+                'net ₹<cite ref="T1.matching_net">150.00</cite>).',
+                (),
+            )
+
+    result = run_turn(
+        mode="chat",
+        history=[{"role": "user", "content": "How many bran entries are there?"}],
+        dispatcher=bran_dispatcher,
+        model=BranModel(),
+        checkpointer=MemorySaver(),
+        thread_id=uuid4(),
+    )
+    assert "quote_outside_cite" in prompts_seen[2]
+    assert result.kind == "normal"
+    assert [seg.text for seg in result.segments if seg.ref] == ["2", "200.00", "50.00", "150.00"]
+
+
+def test_summarize_by_period_tool_dispatches_in_chat_turn() -> None:
+    model = ScriptedModel([
+        ModelReply("", (ModelToolCall("p1", "summarize_by_period",
+                                      {"granularity": "year", "scope": "operating"}),)),
+        ModelReply(
+            'Year <cite ref="T1.periods.0.period">2026</cite> operating expense '
+            'was ₹<cite ref="T1.periods.0.expense">120.00</cite>.',
+            (),
+        ),
+    ])
+    result = run_turn(
+        mode="chat",
+        history=[{"role": "user", "content": "Show operating expenses by year"}],
+        dispatcher=dispatcher(),
+        model=model,
+        checkpointer=MemorySaver(),
+        thread_id=uuid4(),
+    )
+    assert result.kind == "normal"
+    assert [seg.text for seg in result.segments if seg.ref] == ["2026", "120.00"]

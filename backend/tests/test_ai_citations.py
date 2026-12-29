@@ -46,3 +46,13 @@ def test_bare_ampersand_in_prose_and_description_still_validates() -> None:
     )
     assert [part.text for part in segments if part.ref] == ["Repairs & maintenance"]
     assert [part.source_ref for part in segments if part.ref] == [source]
+
+
+def test_quotes_and_backticks_raise_quote_outside_cite_reason() -> None:
+    for answer in (
+        'Found <cite ref="T1.total">2</cite> entries for "bran".',
+        'Found <cite ref="T1.total">2</cite> entries for `bran`.',
+    ):
+        with pytest.raises(CitationError) as error:
+            validate_citations(answer, {"T1": {"total": 2}})
+        assert error.value.reason == "quote_outside_cite"
