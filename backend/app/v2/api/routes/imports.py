@@ -342,7 +342,8 @@ def export_import_csv(
 
 @router.post("/imports/{import_id}/reparse", response_model=ImportSummaryResponse,
              responses={403: {"model": ImportErrorResponse}, 404: {"model": ImportErrorResponse},
-                        409: {"model": ImportErrorResponse}, 422: {"model": ImportErrorResponse},
+                        409: {"model": ImportErrorResponse},
+                        422: {"model": ImportErrorResponse, "description": "Invalid Workbook"},
                         503: {"model": ImportErrorResponse}})
 def reparse_import(
     import_id: UUID,

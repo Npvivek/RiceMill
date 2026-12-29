@@ -1431,7 +1431,7 @@ export interface operations {
                     "application/json": components["schemas"]["ImportErrorResponse"];
                 };
             };
-            /** @description Unprocessable Content */
+            /** @description Invalid Workbook */
             422: {
                 headers: {
                     [name: string]: unknown;
