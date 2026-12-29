@@ -144,6 +144,15 @@ export async function downloadV2ImportCsv(importId: string, filters?: LedgerFilt
   return filename;
 }
 
+export async function reparseV2Import(importId: string): Promise<ImportSummary> {
+  const { data, error, response } = await api().POST("/v2/imports/{import_id}/reparse", {
+    params: { path: { import_id: importId } },
+    headers: { Authorization: `Bearer ${await bearerToken()}` },
+  });
+  if (error || !data) throw toApiError(error, "Could not re-parse workbook.", response.status);
+  return data;
+}
+
 export async function createV2AnalysisRun(versionId: string): Promise<AnalysisRun> {
   const { data, error, response } = await api().POST("/v2/datasets/{version_id}/analysis-runs", {
     params: { path: { version_id: versionId } },

@@ -62,6 +62,9 @@ class StorageGateway(Protocol):
     def upload(self, path: str, content: bytes, access_token: str) -> None:
         """Store exactly these bytes under a new private path or raise ImportFailure."""
 
+    def download(self, path: str, access_token: str) -> bytes:
+        """Read stored workbook bytes using the caller's JWT or raise ImportFailure."""
+
 
 class ImportRepository(Protocol):
     def reserve(self, user_id: UUID, file_name: str, file_hash: str, file_size: int,
@@ -73,6 +76,12 @@ class ImportRepository(Protocol):
 
     def commit(self, user_id: UUID, import_id: UUID, workbook: ParsedWorkbook) -> ImportResult:
         """Atomically insert one committed version and all source/transaction rows."""
+
+    def reparse_target(self, user_id: UUID, import_id: UUID) -> str:
+        """Return storage_path for a committed import uploaded by user_id or raise 403/404/409."""
+
+    def append_version(self, user_id: UUID, import_id: UUID, workbook: ParsedWorkbook) -> ImportResult:
+        """Atomically append a new committed dataset_version (version_number + 1) without mutating history."""
 
     def list(self, user_id: UUID, page: int, page_size: int) -> ImportPage:
         """Return only the derived workspace's imports."""
@@ -124,6 +133,30 @@ class SupabaseStorageGateway:
             raise ImportFailure("storage_unavailable", "Workbook storage rejected the upload. Please retry.",
                                 503, True)
 
+    def download(self, path: str, access_token: str) -> bytes:
+        endpoint = f"{self._url}/storage/v1/object/{STORAGE_BUCKET}/{quote(path, safe='/')}"
+        try:
+            response = httpx.get(
+                endpoint,
+                headers={
+                    "Authorization": f"Bearer {access_token}",
+                    "apikey": self._publishable_key,
+                },
+                timeout=45.0,
+            )
+        except httpx.HTTPError as error:
+            raise ImportFailure("storage_unavailable", "Workbook storage is unavailable. Please retry.",
+                                503, True) from error
+        if response.status_code in (401, 403):
+            raise ImportFailure("storage_denied", "Your session cannot read this stored workbook.", 403)
+        if response.status_code == 404:
+            raise ImportFailure("workbook_missing", "The original workbook file is no longer in storage.", 404)
+        if response.status_code != 200:
+            raise ImportFailure("storage_unavailable", "Workbook storage failed to download the file.", 503, True)
+        if not response.content or len(response.content) > MAX_COMPRESSED_BYTES:
+            raise ImportFailure("file_size", "The stored workbook exceeds the 10 MB limit.", 413)
+        return response.content
+
 
 class PostgresImportRepository:
     def __init__(self, engine: Engine) -> None:
@@ -151,17 +184,20 @@ class PostgresImportRepository:
     @staticmethod
     def _summary(session: Session, workspace_id: UUID, import_id: UUID) -> ImportResult:
         row = session.execute(text("""
+            with latest as (
+              select id from public.dataset_versions
+              where import_id = :import_id and workspace_id = :workspace_id and status = 'committed'
+              order by version_number desc limit 1
+            )
             select i.id, i.file_name, i.status, i.created_at, i.error_code, i.error_message,
-              (select count(*) from public.source_rows s join public.dataset_versions v
-                on v.id = s.dataset_version_id where v.import_id = i.id) as source_row_count,
-              (select count(*) from public.transactions t join public.dataset_versions v
-                on v.id = t.dataset_version_id where v.import_id = i.id) as transaction_count,
-              (select coalesce(sum(t.amount), 0) from public.transactions t
-                join public.dataset_versions v on v.id = t.dataset_version_id
-                where v.import_id = i.id and t.direction = 'income') as income_total,
-              (select coalesce(sum(t.amount), 0) from public.transactions t
-                join public.dataset_versions v on v.id = t.dataset_version_id
-                where v.import_id = i.id and t.direction = 'expense') as expense_total
+              coalesce((select count(*) from public.source_rows s
+                where s.dataset_version_id = (select id from latest)), 0) as source_row_count,
+              coalesce((select count(*) from public.transactions t
+                where t.dataset_version_id = (select id from latest)), 0) as transaction_count,
+              coalesce((select sum(t.amount) from public.transactions t
+                where t.dataset_version_id = (select id from latest) and t.direction = 'income'), 0) as income_total,
+              coalesce((select sum(t.amount) from public.transactions t
+                where t.dataset_version_id = (select id from latest) and t.direction = 'expense'), 0) as expense_total
             from public.imports i where i.id = :import_id and i.workspace_id = :workspace_id
         """), {"import_id": import_id, "workspace_id": workspace_id}).mappings().first()
         if row is None:
@@ -225,6 +261,59 @@ class PostgresImportRepository:
             if updated is None:
                 raise ImportFailure("import_state", "Import is no longer staged.", 409)
 
+    @staticmethod
+    def _insert_version_rows(
+        session: Session, workspace_id: UUID, import_id: UUID, version_number: int,
+        parent_version_id: UUID | None, user_id: UUID, workbook: ParsedWorkbook,
+    ) -> UUID:
+        version_id = uuid4()
+        session.execute(text("""
+            insert into public.dataset_versions
+              (id, workspace_id, import_id, parent_version_id, version_number, status, created_by, committed_at)
+            values (:id, :workspace_id, :import_id, :parent_version_id, :version_number, 'committed', :user_id, now())
+        """), {"id": version_id, "workspace_id": workspace_id, "import_id": import_id,
+               "parent_version_id": parent_version_id, "version_number": version_number, "user_id": user_id})
+
+        source_params: list[dict[str, object]] = []
+        transaction_params: list[dict[str, object]] = []
+        for item in workbook.rows:
+            source_id = uuid4()
+            source_params.append({
+                "id": source_id, "version_id": version_id, "sheet_name": item.sheet_name,
+                "row_number": item.row_number, "raw_cells": json.dumps(item.raw_cells, ensure_ascii=False),
+                "parse_status": "included", "reason": None,
+            })
+            transaction_params.append({
+                "id": uuid4(), "workspace_id": workspace_id, "version_id": version_id,
+                "source_id": source_id, "transaction_date": item.transaction_date,
+                "description": item.description, "direction": item.direction,
+                "amount": item.amount, "category": item.category,
+            })
+        for excluded in workbook.excluded_rows:
+            source_params.append({
+                "id": uuid4(), "version_id": version_id, "sheet_name": excluded.sheet_name,
+                "row_number": excluded.row_number, "raw_cells": json.dumps(excluded.raw_cells, ensure_ascii=False),
+                "parse_status": "excluded", "reason": excluded.reason,
+            })
+        source_sql = text("""
+            insert into public.source_rows
+              (id, dataset_version_id, sheet_name, row_number, raw_cells, parse_status, exclusion_reason)
+            values (:id, :version_id, :sheet_name, :row_number, cast(:raw_cells as jsonb),
+                    :parse_status, :reason)
+        """)
+        transaction_sql = text("""
+            insert into public.transactions
+              (id, workspace_id, dataset_version_id, source_row_id, transaction_date,
+               description, direction, amount, category)
+            values (:id, :workspace_id, :version_id, :source_id, :transaction_date,
+                    :description, :direction, :amount, :category)
+        """)
+        for start in range(0, len(source_params), 500):
+            session.execute(source_sql, source_params[start:start + 500])
+        for start in range(0, len(transaction_params), 500):
+            session.execute(transaction_sql, transaction_params[start:start + 500])
+        return version_id
+
     def commit(self, user_id: UUID, import_id: UUID, workbook: ParsedWorkbook) -> ImportResult:
         if not workbook.rows:
             raise ImportFailure("no_transactions", "No transactions are available to commit.", 422)
@@ -237,57 +326,57 @@ class PostgresImportRepository:
             """), {"import_id": import_id, "workspace_id": workspace_id, "user_id": user_id}).mappings().first()
             if row is None or row["status"] != "staged":
                 raise ImportFailure("import_state", "Import is no longer staged.", 409)
-
-            version_id = uuid4()
-            session.execute(text("""
-                insert into public.dataset_versions
-                  (id, workspace_id, import_id, version_number, status, created_by, committed_at)
-                values (:id, :workspace_id, :import_id, 1, 'committed', :user_id, now())
-            """), {"id": version_id, "workspace_id": workspace_id,
-                   "import_id": import_id, "user_id": user_id})
-
-            source_params: list[dict[str, object]] = []
-            transaction_params: list[dict[str, object]] = []
-            for item in workbook.rows:
-                source_id = uuid4()
-                source_params.append({
-                    "id": source_id, "version_id": version_id, "sheet_name": item.sheet_name,
-                    "row_number": item.row_number, "raw_cells": json.dumps(item.raw_cells, ensure_ascii=False),
-                    "parse_status": "included", "reason": None,
-                })
-                transaction_params.append({
-                    "id": uuid4(), "workspace_id": workspace_id, "version_id": version_id,
-                    "source_id": source_id, "transaction_date": item.transaction_date,
-                    "description": item.description, "direction": item.direction,
-                    "amount": item.amount, "category": item.category,
-                })
-            for excluded in workbook.excluded_rows:
-                source_params.append({
-                    "id": uuid4(), "version_id": version_id, "sheet_name": excluded.sheet_name,
-                    "row_number": excluded.row_number, "raw_cells": json.dumps(excluded.raw_cells, ensure_ascii=False),
-                    "parse_status": "excluded", "reason": excluded.reason,
-                })
-            source_sql = text("""
-                insert into public.source_rows
-                  (id, dataset_version_id, sheet_name, row_number, raw_cells, parse_status, exclusion_reason)
-                values (:id, :version_id, :sheet_name, :row_number, cast(:raw_cells as jsonb),
-                        :parse_status, :reason)
-            """)
-            transaction_sql = text("""
-                insert into public.transactions
-                  (id, workspace_id, dataset_version_id, source_row_id, transaction_date,
-                   description, direction, amount, category)
-                values (:id, :workspace_id, :version_id, :source_id, :transaction_date,
-                        :description, :direction, :amount, :category)
-            """)
-            for start in range(0, len(source_params), 500):
-                session.execute(source_sql, source_params[start:start + 500])
-            for start in range(0, len(transaction_params), 500):
-                session.execute(transaction_sql, transaction_params[start:start + 500])
+            self._insert_version_rows(session, workspace_id, import_id, 1, None, user_id, workbook)
             session.execute(text("""
                 update public.imports set status = 'committed'
                 where id = :import_id and workspace_id = :workspace_id and status = 'staged'
             """), {"import_id": import_id, "workspace_id": workspace_id})
+            return self._summary(session, workspace_id, import_id)
+
+    def reparse_target(self, user_id: UUID, import_id: UUID) -> str:
+        with self._session(user_id) as session:
+            workspace_id = self._workspace_id(session, user_id)
+            row = session.execute(text("""
+                select storage_path, status, uploaded_by from public.imports
+                where id = :import_id and workspace_id = :workspace_id
+            """), {"import_id": import_id, "workspace_id": workspace_id}).mappings().first()
+            if row is None:
+                raise ImportFailure("import_not_found", "Import not found.", 404)
+            if row["uploaded_by"] != user_id:
+                raise ImportFailure("reparse_denied", "Only the original uploader can re-parse this workbook.", 403)
+            if row["status"] != "committed":
+                raise ImportFailure("import_state", "Only committed imports can be re-parsed.", 409)
+            return str(row["storage_path"])
+
+    def append_version(self, user_id: UUID, import_id: UUID, workbook: ParsedWorkbook) -> ImportResult:
+        if not workbook.rows:
+            raise ImportFailure("no_transactions", "No transactions are available to commit.", 422)
+        with self._session(user_id) as session:
+            workspace_id = self._workspace_id(session, user_id)
+            row = session.execute(text("""
+                select id, status, uploaded_by from public.imports
+                where id = :import_id and workspace_id = :workspace_id
+                for update
+            """), {"import_id": import_id, "workspace_id": workspace_id}).mappings().first()
+            if row is None:
+                raise ImportFailure("import_not_found", "Import not found.", 404)
+            if row["uploaded_by"] != user_id:
+                raise ImportFailure("reparse_denied", "Only the original uploader can re-parse this workbook.", 403)
+            if row["status"] != "committed":
+                raise ImportFailure("import_state", "Only committed imports can be re-parsed.", 409)
+            latest = session.execute(text("""
+                select id, version_number from public.dataset_versions
+                where import_id = :import_id and workspace_id = :workspace_id
+                order by version_number desc limit 1
+            """), {"import_id": import_id, "workspace_id": workspace_id}).mappings().first()
+            next_number = int(latest["version_number"]) + 1 if latest is not None else 1
+            parent_id = cast(UUID | None, latest["id"] if latest is not None else None)
+            self._insert_version_rows(session, workspace_id, import_id, next_number, parent_id, user_id, workbook)
+            session.execute(text("""
+                update public.imports set parser_version = :parser_version
+                where id = :import_id and workspace_id = :workspace_id and uploaded_by = :user_id
+            """), {"parser_version": PARSER_VERSION, "import_id": import_id,
+                   "workspace_id": workspace_id, "user_id": user_id})
             return self._summary(session, workspace_id, import_id)
 
     def list(self, user_id: UUID, page: int, page_size: int) -> ImportPage:
@@ -305,11 +394,11 @@ class PostgresImportRepository:
                               page, page_size, total)
 
     @staticmethod
-    def _build_filters(import_id: UUID, workspace_id: UUID, q: str | None,
+    def _build_filters(version_id: UUID, workspace_id: UUID, q: str | None,
                        direction: Direction | None, sheet: str | None,
                        category: str | None) -> tuple[str, dict[str, object]]:
-        where_parts = ["v.import_id = :import_id", "t.workspace_id = :workspace_id"]
-        params: dict[str, object] = {"import_id": import_id, "workspace_id": workspace_id}
+        where_parts = ["t.dataset_version_id = :version_id", "t.workspace_id = :workspace_id"]
+        params: dict[str, object] = {"version_id": version_id, "workspace_id": workspace_id}
         query_text = (q or "").strip()
         if query_text:
             where_parts.append(r"t.description ilike :q_pattern escape '\'")
@@ -336,13 +425,16 @@ class PostgresImportRepository:
         order_sql = SORT_CLAUSES.get(sort, SORT_CLAUSES["date_desc"])
         with self._session(user_id) as session:
             workspace_id = self._workspace_id(session, user_id)
-            where_sql, params = self._build_filters(import_id, workspace_id, q, direction, sheet, category)
             summary = self._summary(session, workspace_id, import_id)
             version_id = session.execute(text("""
                 select id from public.dataset_versions where import_id = :import_id
                   and workspace_id = :workspace_id and status = 'committed'
                 order by version_number desc limit 1
             """), {"import_id": import_id, "workspace_id": workspace_id}).scalar_one_or_none()
+            where_sql, params = (
+                self._build_filters(version_id, workspace_id, q, direction, sheet, category)
+                if version_id is not None else ("1 = 0", {})
+            )
             available_sheets: tuple[str, ...] = ()
             operating_totals = ScopeTotals(Decimal("0.00"), Decimal("0.00"), Decimal("0.00"), 0)
             non_operating_totals = ScopeTotals(Decimal("0.00"), Decimal("0.00"), Decimal("0.00"), 0)
@@ -552,13 +644,19 @@ class PostgresImportRepository:
         with self._session(user_id) as session:
             workspace_id = self._workspace_id(session, user_id)
             summary = self._summary(session, workspace_id, import_id)
-            where_sql, params = self._build_filters(import_id, workspace_id, q, direction, sheet, category)
+            version_id = session.execute(text("""
+                select id from public.dataset_versions where import_id = :import_id
+                  and workspace_id = :workspace_id and status = 'committed'
+                order by version_number desc limit 1
+            """), {"import_id": import_id, "workspace_id": workspace_id}).scalar_one_or_none()
+            if version_id is None:
+                return summary.file_name, ()
+            where_sql, params = self._build_filters(version_id, workspace_id, q, direction, sheet, category)
             rows = session.execute(text(f"""
                 select t.id, s.sheet_name, s.row_number, s.raw_cells, t.transaction_date, t.description,
                        t.direction, t.amount, t.category
                 from public.transactions t
                 join public.source_rows s on s.id = t.source_row_id
-                join public.dataset_versions v on v.id = t.dataset_version_id
                 where {where_sql}
                 order by {order_sql}
                 limit :max_rows
@@ -663,3 +761,20 @@ class ImportService:
             )
         except SQLAlchemyError as error:
             raise ImportFailure("database_unavailable", "The import database is unavailable.", 503, True) from error
+
+    def reparse_import(self, user_id: UUID, access_token: str, import_id: UUID) -> ImportResult:
+        """Re-parse a committed import's stored workbook into a new dataset_version."""
+        try:
+            storage_path = self._repository.reparse_target(user_id, import_id)
+        except SQLAlchemyError as error:
+            raise ImportFailure("database_unavailable", "The import database is unavailable.", 503, True) from error
+        content = self._storage.download(storage_path, access_token)
+        try:
+            parsed = parse_workbook(content)
+        except ParseError as error:
+            raise ImportFailure(error.code, error.message, 422, import_id=import_id) from error
+        try:
+            return self._repository.append_version(user_id, import_id, parsed)
+        except SQLAlchemyError as error:
+            raise ImportFailure("database_unavailable", "Re-parse failed; the previous version is unchanged.",
+                                503, True, import_id=import_id) from error

@@ -29,6 +29,8 @@ class MemoryRepository:
         self.uploaders: dict[str, UUID] = {}
         self.failed: list[tuple[UUID, str]] = []
         self.commit_calls = 0
+        self.version_calls = 0
+        self.paths: dict[UUID, str] = {}
 
     def reserve(self, user: UUID, _name: str, file_hash: str, _size: int, upload) -> tuple[ImportResult, bool]:
         if file_hash in self.records:
@@ -39,9 +41,11 @@ class MemoryRepository:
                 return retried, False
             return existing, True
         new = result(uuid4())
-        upload(f"{WORKSPACE}/{new.id}.xlsx")
+        path = f"{WORKSPACE}/{new.id}.xlsx"
+        upload(path)
         self.records[file_hash] = new
         self.uploaders[file_hash] = user
+        self.paths[new.id] = path
         return new, False
 
     def mark_failed(self, _user: UUID, import_id: UUID, code: str, message: str) -> None:
@@ -61,16 +65,41 @@ class MemoryRepository:
                 break
         return committed
 
+    def reparse_target(self, user: UUID, import_id: UUID) -> str:
+        for file_hash, rec in self.records.items():
+            if rec.id == import_id:
+                if self.uploaders[file_hash] != user:
+                    raise ImportFailure("reparse_denied", "Only uploader", 403)
+                return self.paths[import_id]
+        raise ImportFailure("import_not_found", "Not found", 404)
+
+    def append_version(self, _user: UUID, import_id: UUID, workbook) -> ImportResult:
+        self.version_calls += 1
+        updated = ImportResult(import_id, "book.xlsx", "committed", len(workbook.rows), len(workbook.rows),
+                               workbook.income_total, workbook.expense_total, datetime.now(UTC))
+        for key, value in self.records.items():
+            if value.id == import_id:
+                self.records[key] = updated
+                break
+        return updated
+
 
 class MemoryStorage:
     def __init__(self, fail: bool = False) -> None:
         self.calls = 0
         self.fail = fail
+        self.blobs: dict[str, bytes] = {}
 
-    def upload(self, _path: str, _content: bytes, _token: str) -> None:
+    def upload(self, path: str, content: bytes, _token: str) -> None:
         self.calls += 1
         if self.fail:
             raise ImportFailure("storage_unavailable", "Storage unavailable.", 503, True)
+        self.blobs[path] = content
+
+    def download(self, path: str, _token: str) -> bytes:
+        if self.fail:
+            raise ImportFailure("storage_unavailable", "Storage unavailable.", 503, True)
+        return self.blobs[path]
 
 
 def valid_bytes() -> bytes:
@@ -229,3 +258,16 @@ def test_mid_commit_sql_failure_rolls_back_version_and_all_rows(monkeypatch) -> 
     assert any("insert into public.source_rows" in sql for sql in session.statements)
     assert not any("insert into public.transactions" in sql for sql in session.statements)
     assert not any("set status = 'committed'" in sql for sql in session.statements)
+
+
+def test_reparse_import_appends_new_version_and_guards_uploader() -> None:
+    repository, storage = MemoryRepository(), MemoryStorage()
+    service = ImportService(repository, storage)
+    imported, _ = service.create_import(USER, "token", "book.xlsx", valid_bytes())
+    with pytest.raises(ImportFailure) as denied:
+        service.reparse_import(uuid4(), "token", imported.id)
+    assert denied.value.status_code == 403
+    reparsed = service.reparse_import(USER, "token", imported.id)
+    assert reparsed.id == imported.id
+    assert reparsed.status == "committed"
+    assert repository.version_calls == 1

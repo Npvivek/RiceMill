@@ -73,6 +73,11 @@ class FakeService:
                                 value_source="literal", cash_flow_scope="operating")
         return "My Book.xlsx", (row,)
 
+    def reparse_import(self, user_id, token, import_id):
+        self.user_ids.append(user_id)
+        assert token == "session-token" and import_id == IMPORT
+        return record()
+
 
 def client_for(service: FakeService) -> TestClient:
     app.dependency_overrides[get_current_user] = lambda: AuthenticatedUser(str(USER), None)
@@ -169,3 +174,19 @@ def test_export_import_csv_neutralizes_formulas_and_sets_headers() -> None:
     assert ",12.50," in lines[1]
     assert service.last_filters["scope"] == "operating"
     assert service.last_filters["category"] == "Other income"
+
+
+def test_reparse_import_requires_bearer_and_returns_updated_summary() -> None:
+    service = FakeService()
+    try:
+        unauth = client_for(service).post(f"/v2/imports/{IMPORT}/reparse")
+        ok = client_for(service).post(
+            f"/v2/imports/{IMPORT}/reparse",
+            headers={"Authorization": "Bearer session-token"},
+        )
+    finally:
+        app.dependency_overrides.clear()
+    assert unauth.status_code == 401
+    assert ok.status_code == 200
+    assert ok.json()["id"] == str(IMPORT)
+    assert ok.json()["status"] == "committed"

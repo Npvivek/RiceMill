@@ -338,3 +338,22 @@ def export_import_csv(
             "Cache-Control": "no-store",
         },
     )
+
+
+@router.post("/imports/{import_id}/reparse", response_model=ImportSummaryResponse,
+             responses={403: {"model": ImportErrorResponse}, 404: {"model": ImportErrorResponse},
+                        409: {"model": ImportErrorResponse}, 422: {"model": ImportErrorResponse},
+                        503: {"model": ImportErrorResponse}})
+def reparse_import(
+    import_id: UUID,
+    user: AuthenticatedUser = Depends(get_current_user),
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+    service: ImportService = Depends(get_import_service),
+) -> ImportSummaryResponse | JSONResponse:
+    if credentials is None:
+        raise HTTPException(status_code=401, detail="Sign in to re-parse this workbook.")
+    try:
+        result = service.reparse_import(UUID(user.id), credentials.credentials, import_id)
+    except ImportFailure as error:
+        return _failure(error)
+    return _summary(result)

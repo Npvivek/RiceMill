@@ -30,8 +30,8 @@
 ## Tasks
 - [x] PR 23: Backend (`category`, `category_breakdown`, `date_outlier_*`, `hide_outliers`, `export.csv`) + unit/route tests + `make gen-api`
 - [x] PR 23: Frontend (`Category breakdown`, `Hide date outliers`, Ledger & Trends CSV export)
-- [ ] PR 24: Backend (`dataset_version` latest-version scoping in `_summary()`/`detail()`, `Storage.download()`, `reparse`, `cash_flow_scope` on `FindingEvidenceResponse`) + tests + `make gen-api`
-- [ ] PR 24: Frontend (`Insights` scope filter + `Re-parse` button) + update [architecture.md](../architecture.md)
+- [x] PR 24: Backend (`dataset_version` latest-version scoping in `_summary()`/`detail()`, `Storage.download()`, `reparse`, `cash_flow_scope` on `FindingEvidenceResponse`) + tests + `make gen-api`
+- [x] PR 24: Frontend (`Insights` scope filter + `Re-parse` button) + update [architecture.md](../architecture.md)
 - [ ] Run `make check` and confirm CI green on each PR
 - [ ] Live smoke test on `https://rice-mill-steel.vercel.app/import` (read-only; do not mutate live imports unless verifying safely)
 

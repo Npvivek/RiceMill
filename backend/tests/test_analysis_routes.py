@@ -87,3 +87,38 @@ def test_create_refuses_exhausted_retries():
         assert response.json()["detail"]["code"] == "retry_exhausted"
     finally:
         app.dependency_overrides.clear()
+
+
+def test_finding_evidence_exposes_cash_flow_scope():
+    ev_id = uuid4()
+    payload = record()
+    payload["findings"] = [{
+        "id": uuid4(), "type": "hypothesis", "severity": "review",
+        "title": "Unusually large entry", "explanation": "Large entry.",
+        "metric_refs": [], "source_refs": [str(ev_id)],
+        "evidence": [{
+            "id": ev_id, "transaction_date": "2025-08-01", "description": "BG margin",
+            "direction": "income", "amount": "100.00", "category": "Other",
+            "source_sheet": "Revenue", "source_row": 2,
+            "value_source": "literal", "cash_flow_scope": "non_operating",
+        }],
+        "limitations": "Rule check.", "suggested_check": None,
+    }]
+
+    class EvRepo(FakeRepository):
+        def get(self, user_id: UUID, run_id: UUID):
+            return payload
+
+    class EvService(FakeService):
+        def __init__(self):
+            super().__init__()
+            self.repository = EvRepo()
+
+    app.dependency_overrides[get_current_user] = lambda: AuthenticatedUser(str(USER), None)
+    app.dependency_overrides[get_analysis_service] = lambda: EvService()
+    try:
+        res = TestClient(app).get(f"/v2/analysis-runs/{RUN}")
+        assert res.status_code == 200
+        assert res.json()["findings"][0]["evidence"][0]["cash_flow_scope"] == "non_operating"
+    finally:
+        app.dependency_overrides.clear()

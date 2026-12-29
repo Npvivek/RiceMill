@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  BarChart3, ChevronDown, Download, FileSpreadsheet, LoaderCircle, MessageCircle, Search, Sparkles, Table2, Upload, X,
+  BarChart3, ChevronDown, Download, FileSpreadsheet, LoaderCircle, MessageCircle, RefreshCw, Search, Sparkles, Table2, Upload, X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -10,7 +10,7 @@ import { InsightsPanel } from "./insights-panel";
 import { AiAssistant } from "./ai-assistant";
 import { TrendsPanel } from "./trends-panel";
 import {
-  downloadV2ImportCsv, getV2Import, listV2Imports, uploadV2Import,
+  downloadV2ImportCsv, getV2Import, listV2Imports, reparseV2Import, uploadV2Import,
   type CashFlowScope, type ImportDetail, type ImportPage, type LedgerFilters, type LedgerSort,
 } from "@/lib/api/client";
 
@@ -106,6 +106,7 @@ export default function ImportPage() {
   const [highlightedTxId, setHighlightedTxId] = useState<string | null>(null);
   const [pageInput, setPageInput] = useState("1");
   const [exportingCsv, setExportingCsv] = useState(false);
+  const [reparsing, setReparsing] = useState(false);
 
   const [searchInput, setSearchInput] = useState("");
   const [filters, setFilters] = useState<LedgerFilters>({ sort: "date_desc" });
@@ -313,6 +314,30 @@ export default function ImportPage() {
     }
   }
 
+  async function handleReparse() {
+    if (!detail) return;
+    setReparsing(true);
+    setUploadMessage("");
+    try {
+      const updated = await reparseV2Import(detail.import_record.id);
+      setPhase("success");
+      setUploadMessage(`Re-parsed ${updated.file_name} with the latest parser (${updated.transaction_count.toLocaleString("en-IN")} rows).`);
+      const reset: LedgerFilters = { sort: "date_desc" };
+      setSearchInput("");
+      setFilters(reset);
+      setActiveTab("ledger");
+      await Promise.all([
+        loadList(list?.page ?? 1),
+        loadDetail(updated.id, 1, reset, { replaceAll: true }),
+      ]);
+    } catch (error) {
+      setPhase("error");
+      setUploadMessage(errorMessage(error));
+    } finally {
+      setReparsing(false);
+    }
+  }
+
   function handleCategoryClick(category: string, direction: "income" | "expense") {
     if (!activeImportId) return;
     const updated: LedgerFilters = { ...filters, category, direction };
@@ -365,15 +390,30 @@ export default function ImportPage() {
             Auditable cash-flow ledger, rule-based checks, and evidence-backed Q&amp;A.
           </p>
         </div>
-        <Button
-          type="button"
-          variant={uploadOpen ? "outline" : "default"}
-          className="gap-2"
-          onClick={() => setUploadOpen((open) => !open)}
-        >
-          {uploadOpen ? <X className="h-4 w-4" /> : <Upload className="h-4 w-4" />}
-          {uploadOpen ? "Close upload" : "Upload workbook"}
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          {detail?.import_record.status === "committed" && (
+            <Button
+              type="button"
+              variant="outline"
+              disabled={reparsing || busy}
+              className="gap-2"
+              onClick={() => void handleReparse()}
+              title="Re-run the latest workbook parser into a new dataset version (preserves history)"
+            >
+              <RefreshCw className={`h-4 w-4 ${reparsing ? "animate-spin" : ""}`} />
+              {reparsing ? "Re-parsing…" : "Re-parse"}
+            </Button>
+          )}
+          <Button
+            type="button"
+            variant={uploadOpen ? "outline" : "default"}
+            className="gap-2"
+            onClick={() => setUploadOpen((open) => !open)}
+          >
+            {uploadOpen ? <X className="h-4 w-4" /> : <Upload className="h-4 w-4" />}
+            {uploadOpen ? "Close upload" : "Upload workbook"}
+          </Button>
+        </div>
       </div>
 
       {uploadMessage && phase !== "idle" && (
@@ -912,6 +952,7 @@ export default function ImportPage() {
                     <InsightsPanel
                       key={`insights:${detail.dataset_version_id}`}
                       versionId={detail.dataset_version_id}
+                      scope={activeScope}
                       formatMoney={money}
                       onEvidenceClick={handleJumpToTransaction}
                       onFindingsCountChange={setInsightsCount}
