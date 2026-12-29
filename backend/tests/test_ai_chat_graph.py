@@ -281,3 +281,25 @@ def test_validation_retry_forces_tool_choice_none_and_logs_limit_abstention(capl
         )
     assert abstained.kind == "abstained"
     assert "reason=model_call_limit" in caplog.text
+
+
+def test_turn_forces_final_synthesis_before_exhausting_model_budget() -> None:
+    choices: list[str] = []
+
+    class ToolHeavyModel:
+        def complete(self, messages, tools, tool_choice):
+            choices.append(tool_choice)
+            if tool_choice == "none":
+                return ModelReply('Found <cite ref="T1.transaction_count">1</cite> row.', ())
+            return ModelReply("", (ModelToolCall(f"t{len(choices)}", "get_data_quality", {}),))
+
+    result = run_turn(
+        mode="chat",
+        history=[{"role": "user", "content": "How many rows?"}],
+        dispatcher=dispatcher(),
+        model=ToolHeavyModel(),
+        checkpointer=MemorySaver(),
+        thread_id=uuid4(),
+    )
+    assert result.kind == "normal"
+    assert choices == ["required", "auto", "auto", "none"]

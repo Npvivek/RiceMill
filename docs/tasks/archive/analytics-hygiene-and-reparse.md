@@ -1,7 +1,7 @@
 # Category breakdown, date-outlier toggle, CSV export, operating Insights & re-parse
 
-- **Status:** `APPROVED`
-- **Branch / PR:** `feat/category-breakdown-and-csv` (PR 23), `feat/operating-insights-and-reparse` (PR 24)
+- **Status:** `COMPLETE`
+- **Branch / PR:** `feat/category-breakdown-and-csv` (PR #23), `feat/operating-insights-and-reparse` (PR #24)
 - **Owner sign-off:** Approved (`"do all"` on 2026-12-30)
 
 ## Goal & non-goals
@@ -32,9 +32,10 @@
 - [x] PR 23: Frontend (`Category breakdown`, `Hide date outliers`, Ledger & Trends CSV export)
 - [x] PR 24: Backend (`dataset_version` latest-version scoping in `_summary()`/`detail()`, `Storage.download()`, `reparse`, `cash_flow_scope` on `FindingEvidenceResponse`) + tests + `make gen-api`
 - [x] PR 24: Frontend (`Insights` scope filter + `Re-parse` button) + update [architecture.md](../architecture.md)
-- [ ] Run `make check` and confirm CI green on each PR
-- [ ] Live smoke test on `https://rice-mill-steel.vercel.app/import` (read-only; do not mutate live imports unless verifying safely)
+- [x] Run `make check` and confirm CI green on each PR
+- [x] Live smoke test on `https://rice-mill-steel.vercel.app/import` (read-only; do not mutate live imports unless verifying safely)
 
 ## Release notes / open follow-ups
+- PR #23 (`35cede9`) and PR #24 (`10a824b`) merged with 8/8 CI checks and verified live on `https://rice-mill-steel.vercel.app/import` (Render `dep-dcq01l5bedkc73eq0v60`).
 - No local Postgres/Docker is available in this workspace, so the opt-in two-workspace RLS integration test and backup/restore drill remain open owner ops items against an isolated test DB.
 - Owner-only ops items remain untouched: rotate `mill_runtime` password, optional Sep 24 `2,209`-row import cleanup, optional OpenRouter credit.
