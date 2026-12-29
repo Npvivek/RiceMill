@@ -195,6 +195,44 @@
         "title": "Body_upload_import_v2_imports_post",
         "type": "object"
       },
+      "CategorySummaryItemResponse": {
+        "properties": {
+          "category": {
+            "title": "Category",
+            "type": "string"
+          },
+          "direction": {
+            "title": "Direction",
+            "type": "string"
+          },
+          "operating_count": {
+            "title": "Operating Count",
+            "type": "integer"
+          },
+          "operating_total": {
+            "title": "Operating Total",
+            "type": "string"
+          },
+          "total": {
+            "title": "Total",
+            "type": "string"
+          },
+          "transaction_count": {
+            "title": "Transaction Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "category",
+          "direction",
+          "total",
+          "transaction_count",
+          "operating_total",
+          "operating_count"
+        ],
+        "title": "CategorySummaryItemResponse",
+        "type": "object"
+      },
       "CitationSegmentResponse": {
         "properties": {
           "ref": {
@@ -596,6 +634,14 @@
             "title": "Available Sheets",
             "type": "array"
           },
+          "category_breakdown": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/CategorySummaryItemResponse"
+            },
+            "title": "Category Breakdown",
+            "type": "array"
+          },
           "dataset_version_id": {
             "anyOf": [
               {
@@ -607,6 +653,19 @@
               }
             ],
             "title": "Dataset Version Id"
+          },
+          "date_outlier_count": {
+            "default": 0,
+            "title": "Date Outlier Count",
+            "type": "integer"
+          },
+          "date_outlier_years": {
+            "default": [],
+            "items": {
+              "type": "integer"
+            },
+            "title": "Date Outlier Years",
+            "type": "array"
           },
           "excluded_summary": {
             "default": [],
@@ -1937,6 +1996,23 @@
               "title": "Scope",
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 120,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Category"
+            }
           }
         ],
         "responses": {
@@ -1997,6 +2073,185 @@
           }
         ],
         "summary": "Get Import",
+        "tags": [
+          "imports"
+        ]
+      }
+    },
+    "/v2/imports/{import_id}/export.csv": {
+      "get": {
+        "operationId": "export_import_csv_v2_imports__import_id__export_csv_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "import_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Import Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 120,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            }
+          },
+          {
+            "in": "query",
+            "name": "direction",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "income",
+                    "expense"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Direction"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sheet",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 120,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Sheet"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "default": "date_desc",
+              "enum": [
+                "date_desc",
+                "date_asc",
+                "amount_desc",
+                "amount_asc"
+              ],
+              "title": "Sort",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "scope",
+            "required": false,
+            "schema": {
+              "default": "all",
+              "enum": [
+                "all",
+                "operating",
+                "non_operating"
+              ],
+              "title": "Scope",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 120,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Category"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              },
+              "text/csv": {}
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Export Import Csv",
         "tags": [
           "imports"
         ]

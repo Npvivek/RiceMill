@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  BarChart3, ChevronDown, FileSpreadsheet, LoaderCircle, MessageCircle, Search, Sparkles, Table2, Upload, X,
+  BarChart3, ChevronDown, Download, FileSpreadsheet, LoaderCircle, MessageCircle, Search, Sparkles, Table2, Upload, X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -10,7 +10,7 @@ import { InsightsPanel } from "./insights-panel";
 import { AiAssistant } from "./ai-assistant";
 import { TrendsPanel } from "./trends-panel";
 import {
-  getV2Import, listV2Imports, uploadV2Import,
+  downloadV2ImportCsv, getV2Import, listV2Imports, uploadV2Import,
   type CashFlowScope, type ImportDetail, type ImportPage, type LedgerFilters, type LedgerSort,
 } from "@/lib/api/client";
 
@@ -105,6 +105,7 @@ export default function ImportPage() {
   const [insightsCount, setInsightsCount] = useState<number | null>(null);
   const [highlightedTxId, setHighlightedTxId] = useState<string | null>(null);
   const [pageInput, setPageInput] = useState("1");
+  const [exportingCsv, setExportingCsv] = useState(false);
 
   const [searchInput, setSearchInput] = useState("");
   const [filters, setFilters] = useState<LedgerFilters>({ sort: "date_desc" });
@@ -291,9 +292,35 @@ export default function ImportPage() {
     filters.q
       || filters.direction
       || filters.sheet
+      || filters.category
       || (filters.sort && filters.sort !== "date_desc")
       || activeScope !== "all",
   );
+  const categoryOptions = Array.from(new Set(
+    (detail?.category_breakdown ?? []).map((item) => item.category),
+  )).sort((a, b) => a.localeCompare(b));
+
+  async function handleExportLedgerCsv() {
+    if (!detail) return;
+    setExportingCsv(true);
+    setDetailError("");
+    try {
+      await downloadV2ImportCsv(detail.import_record.id, filters);
+    } catch (error) {
+      setDetailError(errorMessage(error));
+    } finally {
+      setExportingCsv(false);
+    }
+  }
+
+  function handleCategoryClick(category: string, direction: "income" | "expense") {
+    if (!activeImportId) return;
+    const updated: LedgerFilters = { ...filters, category, direction };
+    setFilters(updated);
+    setHighlightedTxId(null);
+    setActiveTab("ledger");
+    void loadDetail(activeImportId, 1, updated);
+  }
   const matchingTotal = detail ? (detail.filtered_total ?? detail.total) : 0;
   const totalPages = Math.max(1, Math.ceil(matchingTotal / PAGE_SIZE));
   const hasScopeSplit = Boolean(detail?.operating_totals && detail?.non_operating_totals);
@@ -681,6 +708,17 @@ export default function ImportPage() {
                     <option value="expense">Expense</option>
                   </select>
                   <select
+                    aria-label="Filter by category"
+                    value={filters.category ?? ""}
+                    onChange={(event) => updateFilter({ category: event.target.value || undefined })}
+                    className="max-w-[180px] rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm dark:border-stone-700 dark:bg-gray-950"
+                  >
+                    <option value="">All categories</option>
+                    {categoryOptions.map((cat) => (
+                      <option key={cat} value={cat}>{cat}</option>
+                    ))}
+                  </select>
+                  <select
                     aria-label="Filter by cash-flow scope"
                     value={activeScope}
                     onChange={(event) => {
@@ -704,6 +742,17 @@ export default function ImportPage() {
                     <option value="amount_desc">Highest amount</option>
                     <option value="amount_asc">Lowest amount</option>
                   </select>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={exportingCsv}
+                    onClick={() => void handleExportLedgerCsv()}
+                    className="gap-1.5"
+                  >
+                    {exportingCsv ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
+                    Export CSV
+                  </Button>
                   {hasActiveFilters && (
                     <Button type="button" variant="ghost" size="sm" onClick={clearFilters}>
                       Clear
@@ -848,8 +897,12 @@ export default function ImportPage() {
                 <TrendsPanel
                   yearlyTrends={detail.yearly_trends ?? []}
                   monthlyTrends={detail.monthly_trends ?? []}
+                  categoryBreakdown={detail.category_breakdown ?? []}
+                  dateOutlierYears={detail.date_outlier_years ?? []}
+                  dateOutlierCount={detail.date_outlier_count ?? 0}
                   scope={activeScope}
                   formatMoney={money}
+                  onCategoryClick={handleCategoryClick}
                 />
               </div>
 

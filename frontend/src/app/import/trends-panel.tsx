@@ -1,7 +1,9 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import type { CashFlowScope, PeriodTrendItem } from "@/lib/api/client";
+import { Download } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import type { CashFlowScope, CategorySummaryItem, PeriodTrendItem } from "@/lib/api/client";
 
 type Granularity = "year" | "month";
 
@@ -14,6 +16,15 @@ type ChartRow = {
   expense: string;
   net: string;
   transactionCount: number | null;
+};
+
+type CategoryRow = {
+  category: string;
+  direction: "income" | "expense";
+  paise: bigint;
+  amount: string;
+  count: number;
+  sharePct: number;
 };
 
 const ZERO = BigInt(0);
@@ -37,6 +48,12 @@ function paiseToString(paise: bigint): string {
   const whole = abs / HUNDRED;
   const frac = (abs % HUNDRED).toString().padStart(2, "0");
   return `${negative ? "-" : ""}${whole.toString()}.${frac}`;
+}
+
+function safeCsvCell(value: string | number): string {
+  const raw = String(value);
+  const escaped = raw && /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+  return /[",\n\r]/.test(escaped) ? `"${escaped.replaceAll('"', '""')}"` : escaped;
 }
 
 function compactInrAxis(paise: bigint): string {
@@ -103,25 +120,82 @@ function projectRow(item: PeriodTrendItem, scope: CashFlowScope): ChartRow | nul
   };
 }
 
+function projectCategories(
+  items: CategorySummaryItem[],
+  direction: "income" | "expense",
+  scope: CashFlowScope,
+): CategoryRow[] {
+  const filtered = items
+    .filter((item) => item.direction === direction)
+    .map((item) => {
+      const totalPaise = toPaise(item.total);
+      const opPaise = toPaise(item.operating_total);
+      const paise = scope === "operating"
+        ? opPaise
+        : scope === "non_operating"
+          ? totalPaise - opPaise
+          : totalPaise;
+      const count = scope === "operating"
+        ? item.operating_count
+        : scope === "non_operating"
+          ? item.transaction_count - item.operating_count
+          : item.transaction_count;
+      return { category: item.category, direction, paise, amount: paiseToString(paise), count };
+    })
+    .filter((item) => item.paise > ZERO || item.count > 0)
+    .sort((a, b) => (b.paise > a.paise ? 1 : b.paise < a.paise ? -1 : a.category.localeCompare(b.category)));
+
+  const grandTotal = filtered.reduce((sum, row) => sum + row.paise, ZERO);
+  return filtered.map((row) => ({
+    ...row,
+    sharePct: grandTotal > ZERO ? Number((row.paise * BigInt(1000)) / grandTotal) / 10 : 0,
+  }));
+}
+
 export function TrendsPanel({
   yearlyTrends,
   monthlyTrends,
+  categoryBreakdown,
+  dateOutlierYears,
+  dateOutlierCount,
   scope,
   formatMoney,
+  onCategoryClick,
 }: {
   yearlyTrends: PeriodTrendItem[];
   monthlyTrends: PeriodTrendItem[];
+  categoryBreakdown: CategorySummaryItem[];
+  dateOutlierYears: number[];
+  dateOutlierCount: number;
   scope: CashFlowScope;
   formatMoney: (value: string) => string;
+  onCategoryClick: (category: string, direction: "income" | "expense") => void;
 }) {
   const [granularity, setGranularity] = useState<Granularity>("year");
+  const [hideOutliers, setHideOutliers] = useState(false);
+
+  const outlierYearSet = useMemo(() => new Set(dateOutlierYears), [dateOutlierYears]);
 
   const rows = useMemo(() => {
     const source = granularity === "year" ? yearlyTrends : monthlyTrends;
     return source
+      .filter((item) => {
+        if (!hideOutliers || outlierYearSet.size === 0) return true;
+        const year = Number.parseInt(item.period.slice(0, 4), 10);
+        return !outlierYearSet.has(year);
+      })
       .map((item) => projectRow(item, scope))
       .filter((item): item is ChartRow => item !== null);
-  }, [granularity, yearlyTrends, monthlyTrends, scope]);
+  }, [granularity, yearlyTrends, monthlyTrends, scope, hideOutliers, outlierYearSet]);
+
+  const incomeCategories = useMemo(
+    () => projectCategories(categoryBreakdown, "income", scope),
+    [categoryBreakdown, scope],
+  );
+  const expenseCategories = useMemo(
+    () => projectCategories(categoryBreakdown, "expense", scope),
+    [categoryBreakdown, scope],
+  );
 
   const maxPaise = useMemo(() => {
     let highest = HUNDRED;
@@ -158,6 +232,84 @@ export function TrendsPanel({
     return { y: padTop + plotHeight - height, height };
   }
 
+  function exportTrendsCsv() {
+    const headers = scope === "all"
+      ? ["period", "income", "expense", "net_cash_flow", "rows"]
+      : ["period", "income", "expense", "net_cash_flow"];
+    const lines = [headers.join(",")];
+    for (const row of rows) {
+      const fields = [safeCsvCell(row.period), row.income, row.expense, row.net];
+      if (scope === "all") fields.push(String(row.transactionCount ?? 0));
+      lines.push(fields.join(","));
+    }
+    const blob = new Blob([`${lines.join("\n")}\n`], { type: "text/csv;charset=utf-8" });
+    const objectUrl = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = objectUrl;
+    anchor.download = `trends-${granularity}-${scope}.csv`;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    URL.revokeObjectURL(objectUrl);
+  }
+
+  function renderCategoryCard(title: string, items: CategoryRow[], tone: "income" | "expense") {
+    const barClass = tone === "income"
+      ? "bg-emerald-600 dark:bg-emerald-400"
+      : "bg-rose-600 dark:bg-rose-400";
+    const textClass = tone === "income"
+      ? "text-emerald-800 dark:text-emerald-300"
+      : "text-rose-800 dark:text-rose-300";
+    return (
+      <div className="min-w-0 rounded-xl border border-stone-200 bg-white p-4 dark:border-stone-800 dark:bg-gray-900">
+        <div className="mb-3 flex items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold">{title}</h3>
+          <span className="text-[11px] text-stone-500 dark:text-stone-400">
+            Click a category to filter ledger
+          </span>
+        </div>
+        {items.length === 0 ? (
+          <p className="py-4 text-center text-xs text-stone-500 dark:text-stone-400">
+            No categories in this scope.
+          </p>
+        ) : (
+          <ul className="space-y-2.5">
+            {items.slice(0, 12).map((row) => (
+              <li key={`${row.direction}:${row.category}`}>
+                <button
+                  type="button"
+                  onClick={() => onCategoryClick(row.category, row.direction)}
+                  className="group w-full rounded-lg p-1.5 text-left transition-colors hover:bg-stone-50 dark:hover:bg-stone-800/60"
+                >
+                  <div className="flex items-baseline justify-between gap-2 text-xs">
+                    <span className="truncate font-medium group-hover:text-amber-800 dark:group-hover:text-amber-300">
+                      {row.category}
+                      <span className="ml-1.5 font-normal tabular-nums text-stone-500 dark:text-stone-400">
+                        ({row.count.toLocaleString("en-IN")})
+                      </span>
+                    </span>
+                    <span className={`shrink-0 whitespace-nowrap font-medium tabular-nums ${textClass}`}>
+                      {formatMoney(row.amount)}
+                      <span className="ml-1.5 text-[11px] font-normal text-stone-500 dark:text-stone-400">
+                        {row.sharePct.toFixed(1)}%
+                      </span>
+                    </span>
+                  </div>
+                  <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-stone-100 dark:bg-stone-800">
+                    <div
+                      className={`h-full rounded-full ${barClass}`}
+                      style={{ width: `${Math.max(1.5, Math.min(100, row.sharePct))}%` }}
+                    />
+                  </div>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    );
+  }
+
   return (
     <div className="min-w-0 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-stone-200 bg-white p-4 dark:border-stone-800 dark:bg-gray-900">
@@ -167,35 +319,61 @@ export function TrendsPanel({
             Scope: <strong>{scopeLabel(scope)}</strong>
             {granularity === "month" ? " · Most recent 36 populated months" : " · All populated calendar years"}
             {" · Cash flow is not profit"}
+            {hideOutliers && dateOutlierYears.length > 0
+              ? ` · Hiding outlier ${dateOutlierYears.length === 1 ? "year" : "years"}: ${dateOutlierYears.join(", ")} (raw rows unchanged)`
+              : ""}
           </p>
         </div>
-        <div
-          role="group"
-          aria-label="Trend granularity"
-          className="inline-flex rounded-lg border border-stone-200 bg-stone-50 p-0.5 dark:border-stone-700 dark:bg-stone-900"
-        >
-          <button
-            type="button"
-            onClick={() => setGranularity("year")}
-            className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-              granularity === "year"
-                ? "bg-white text-stone-900 shadow-sm dark:bg-gray-800 dark:text-stone-100"
-                : "text-stone-600 hover:text-stone-900 dark:text-stone-400 dark:hover:text-stone-100"
-            }`}
+        <div className="flex flex-wrap items-center gap-2">
+          {dateOutlierCount > 0 && (
+            <button
+              type="button"
+              aria-pressed={hideOutliers}
+              onClick={() => setHideOutliers((current) => !current)}
+              className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                hideOutliers
+                  ? "border-amber-400 bg-amber-50 text-amber-950 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-200"
+                  : "border-stone-200 bg-white text-stone-700 hover:border-amber-300 dark:border-stone-700 dark:bg-gray-900 dark:text-stone-300"
+              }`}
+              title={`Years ≥ 5 years from median year: ${dateOutlierYears.join(", ")}`}
+            >
+              {hideOutliers ? "Showing clean span" : "Hide date outliers"} ({dateOutlierCount})
+            </button>
+          )}
+          <div
+            role="group"
+            aria-label="Trend granularity"
+            className="inline-flex rounded-lg border border-stone-200 bg-stone-50 p-0.5 dark:border-stone-700 dark:bg-stone-900"
           >
-            Yearly
-          </button>
-          <button
-            type="button"
-            onClick={() => setGranularity("month")}
-            className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-              granularity === "month"
-                ? "bg-white text-stone-900 shadow-sm dark:bg-gray-800 dark:text-stone-100"
-                : "text-stone-600 hover:text-stone-900 dark:text-stone-400 dark:hover:text-stone-100"
-            }`}
-          >
-            Monthly
-          </button>
+            <button
+              type="button"
+              onClick={() => setGranularity("year")}
+              className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                granularity === "year"
+                  ? "bg-white text-stone-900 shadow-sm dark:bg-gray-800 dark:text-stone-100"
+                  : "text-stone-600 hover:text-stone-900 dark:text-stone-400 dark:hover:text-stone-100"
+              }`}
+            >
+              Yearly
+            </button>
+            <button
+              type="button"
+              onClick={() => setGranularity("month")}
+              className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                granularity === "month"
+                  ? "bg-white text-stone-900 shadow-sm dark:bg-gray-800 dark:text-stone-100"
+                  : "text-stone-600 hover:text-stone-900 dark:text-stone-400 dark:hover:text-stone-100"
+              }`}
+            >
+              Monthly
+            </button>
+          </div>
+          {rows.length > 0 && (
+            <Button type="button" variant="outline" size="sm" className="gap-1.5" onClick={exportTrendsCsv}>
+              <Download className="h-3.5 w-3.5" />
+              Export CSV
+            </Button>
+          )}
         </div>
       </div>
 
@@ -331,6 +509,13 @@ export function TrendsPanel({
             </div>
           </div>
         </>
+      )}
+
+      {(incomeCategories.length > 0 || expenseCategories.length > 0) && (
+        <div className="grid gap-4 lg:grid-cols-2">
+          {renderCategoryCard(`Income categories · ${scopeLabel(scope)}`, incomeCategories, "income")}
+          {renderCategoryCard(`Expense categories · ${scopeLabel(scope)}`, expenseCategories, "expense")}
+        </div>
       )}
     </div>
   );
