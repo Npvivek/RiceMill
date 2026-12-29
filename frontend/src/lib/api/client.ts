@@ -2,7 +2,6 @@ import createClient from "openapi-fetch";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import type { components, paths } from "./schema";
 
-export type Workspace = components["schemas"]["WorkspaceResponse"];
 export type ImportSummary = components["schemas"]["ImportSummaryResponse"];
 export type ImportPage = components["schemas"]["ImportPageResponse"];
 export type ImportDetail = components["schemas"]["ImportDetailResponse"];
@@ -43,23 +42,6 @@ export async function bearerToken(): Promise<string> {
   const { data, error } = await createSupabaseBrowserClient().auth.getSession();
   if (error || !data.session) throw error ?? new Error("Sign in to use the mill workspace.");
   return data.session.access_token;
-}
-
-export async function listV2Workspaces(): Promise<Workspace[]> {
-  const { data, error } = await api().GET("/v2/workspaces", {
-    headers: { Authorization: `Bearer ${await bearerToken()}` },
-  });
-  if (error || !data) throw new Error("Workspace request failed.");
-  return data;
-}
-
-export async function getV2Workspace(workspaceId: string): Promise<Workspace> {
-  const { data, error } = await api().GET("/v2/workspaces/{workspace_id}", {
-    params: { path: { workspace_id: workspaceId } },
-    headers: { Authorization: `Bearer ${await bearerToken()}` },
-  });
-  if (error || !data) throw new Error("Workspace request failed.");
-  return data;
 }
 
 function toApiError(error: unknown, fallback: string, status?: number): ApiError {
@@ -166,15 +148,6 @@ export async function createV2Conversation(versionId: string, mode: "chat" | "an
     headers: { Authorization: `Bearer ${await bearerToken()}` },
   });
   if (error || !data) throw toApiError(error, "Could not start the assistant.", response.status);
-  return data;
-}
-
-export async function getV2Conversation(threadId: string): Promise<Conversation> {
-  const { data, error, response } = await api().GET("/v2/conversations/{thread_id}", {
-    params: { path: { thread_id: threadId } },
-    headers: { Authorization: `Bearer ${await bearerToken()}` },
-  });
-  if (error || !data) throw toApiError(error, "Could not load this conversation.", response.status);
   return data;
 }
 
