@@ -86,8 +86,10 @@ def validate_citations(answer: str, evidence: dict[str, dict[str, Any]]) -> list
 
     def plain(value: str | None) -> None:
         if value:
-            if NUMBER.search(value) or any(mark in value for mark in ('"', '“', '”', '`')):
+            if NUMBER.search(value):
                 raise CitationError("Numeric claim is outside an evidence citation.", "numeric_outside_cite")
+            if any(mark in value for mark in ('"', '“', '”', '`')):
+                raise CitationError("Quoted text or backticks are outside an evidence citation.", "quote_outside_cite")
             segments.append(CitationSegment(value))
 
     plain(root.text)
