@@ -25,9 +25,9 @@ def runtime_engine(url: str, environment: str) -> Engine:
         raise ValueError("Production runtime DB must use the Supabase session pooler on port 5432")
     return create_engine(
         url,
-        pool_size=2,
-        max_overflow=0,
-        pool_timeout=5,
+        pool_size=4,
+        max_overflow=4,
+        pool_timeout=10,
         pool_pre_ping=True,
         connect_args={"sslmode": "require", "connect_timeout": 5} if environment == "production" else {},
     )
