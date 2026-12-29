@@ -159,7 +159,7 @@ export function TrendsPanel({
   }
 
   return (
-    <div className="space-y-4">
+    <div className="min-w-0 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-stone-200 bg-white p-4 dark:border-stone-800 dark:bg-gray-900">
         <div>
           <h2 className="text-base font-semibold">Cash-flow trends</h2>
@@ -220,12 +220,12 @@ export function TrendsPanel({
               </span>
             </div>
 
-            <div className="overflow-x-auto">
+            <div className="w-full max-w-full overflow-x-auto">
               <svg
                 role="img"
                 aria-label={`${granularity === "year" ? "Yearly" : "Monthly"} income and expense bar chart for ${scopeLabel(scope)}`}
                 viewBox={`0 0 ${chartWidth} ${chartHeight}`}
-                className="h-[260px] w-full"
+                className="block h-[260px] w-full"
                 style={{ minWidth: `${chartWidth}px` }}
               >
                 {ticks.map((tick) => (
