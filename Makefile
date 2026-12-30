@@ -16,6 +16,7 @@ check-backend:
 
 check-frontend:
 	npm run lint --prefix frontend
+	npm test --prefix frontend
 	npm run build --prefix frontend
 
 check: check-backend check-frontend check-api

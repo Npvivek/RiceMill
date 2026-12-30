@@ -38,4 +38,4 @@ npm run dev
    make check
    ```
 5. Never commit API keys, `.env` files, LLM prompts, or raw workbook rows.
-6. Test SQL migrations in `supabase/migrations/` against a throwaway Postgres before applying to Supabase, and always make migrations additive first.
+6. Test SQL migrations in `supabase/migrations/` against a throwaway Postgres before applying to Supabase (e.g., `docker compose up -d postgres` using the local-only `docker-compose.yml`), and always make migrations additive first.

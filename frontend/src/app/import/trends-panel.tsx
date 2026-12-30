@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { Download } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { CashFlowScope, CategorySummaryItem, PeriodTrendItem } from "@/lib/api/client";
+import { HUNDRED_PAISE, ZERO_PAISE, compactInrAxis, paiseToString, safeCsvCell, toPaise } from "@/lib/import/money";
 
 type Granularity = "year" | "month";
 
@@ -27,55 +28,8 @@ type CategoryRow = {
   sharePct: number;
 };
 
-const ZERO = BigInt(0);
-const HUNDRED = BigInt(100);
-const THOUSAND = BigInt(1_000);
-const LAKH = BigInt(100_000);
-const CRORE = BigInt(10_000_000);
-
-function toPaise(value: string): bigint {
-  const match = /^(-)?(\d+)(?:\.(\d{1,2}))?$/.exec(value.trim());
-  if (!match) return ZERO;
-  const sign = match[1] ? BigInt(-1) : BigInt(1);
-  const rupees = BigInt(match[2]);
-  const paise = BigInt((match[3] ?? "").padEnd(2, "0"));
-  return sign * (rupees * HUNDRED + paise);
-}
-
-function paiseToString(paise: bigint): string {
-  const negative = paise < ZERO;
-  const abs = negative ? -paise : paise;
-  const whole = abs / HUNDRED;
-  const frac = (abs % HUNDRED).toString().padStart(2, "0");
-  return `${negative ? "-" : ""}${whole.toString()}.${frac}`;
-}
-
-function safeCsvCell(value: string | number): string {
-  const raw = String(value);
-  const escaped = raw && /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
-  return /[",\n\r]/.test(escaped) ? `"${escaped.replaceAll('"', '""')}"` : escaped;
-}
-
-function compactInrAxis(paise: bigint): string {
-  const rupees = paise / HUNDRED;
-  if (rupees === ZERO) return "₹0";
-  if (rupees >= CRORE) {
-    const tenths = (rupees * BigInt(10)) / CRORE;
-    const whole = tenths / BigInt(10);
-    const rem = tenths % BigInt(10);
-    return rem === ZERO ? `₹${whole.toString()}Cr` : `₹${whole.toString()}.${rem.toString()}Cr`;
-  }
-  if (rupees >= LAKH) {
-    const tenths = (rupees * BigInt(10)) / LAKH;
-    const whole = tenths / BigInt(10);
-    const rem = tenths % BigInt(10);
-    return rem === ZERO ? `₹${whole.toString()}L` : `₹${whole.toString()}.${rem.toString()}L`;
-  }
-  if (rupees >= THOUSAND) {
-    return `₹${(rupees / THOUSAND).toString()}k`;
-  }
-  return `₹${rupees.toString()}`;
-}
+const ZERO = ZERO_PAISE;
+const HUNDRED = HUNDRED_PAISE;
 
 function scopeLabel(scope: CashFlowScope): string {
   if (scope === "operating") return "Operating only";
