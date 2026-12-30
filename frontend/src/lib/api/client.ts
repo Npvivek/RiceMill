@@ -83,6 +83,7 @@ export async function getV2Import(
   pageSize = 50,
   focusTransactionId?: string,
   filters?: LedgerFilters,
+  includeSummary = true,
 ): Promise<ImportDetail> {
   const { data, error, response } = await api().GET("/v2/imports/{import_id}", {
     params: {
@@ -97,6 +98,7 @@ export async function getV2Import(
         category: filters?.category || undefined,
         sort: filters?.sort || undefined,
         scope: filters?.scope && filters.scope !== "all" ? filters.scope : undefined,
+        include_summary: includeSummary ? undefined : false,
       },
     },
     headers: { Authorization: `Bearer ${await bearerToken()}` },

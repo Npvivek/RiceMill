@@ -4,7 +4,9 @@ from uuid import uuid4
 
 import pytest
 
-from app.v2.ai.tools import MAX_ROWS, AnalysisInputError, AnalysisTools, DatasetSnapshot, LedgerRow
+from app.v2.ai.tools import (
+    MAX_ROWS, AnalysisInputError, AnalysisTools, CachingDatasetReader, DatasetSnapshot, LedgerRow,
+)
 
 USER = uuid4()
 OTHER = uuid4()
@@ -145,6 +147,16 @@ def test_summarize_by_period_groups_exact_decimal_with_scope_filter():
         tools.summarize_by_period(VERSION, "week", "all")  # type: ignore[arg-type]
     with pytest.raises(AnalysisInputError):
         tools.summarize_by_period(VERSION, "year", "bad")  # type: ignore[arg-type]
+
+
+def test_caching_dataset_reader_loads_inner_repository_once_per_turn():
+    reader = SeededReader([row(1, "income", "10.00"), row(2, "expense", "5.00")])
+    cached = CachingDatasetReader(reader)
+    tools = AnalysisTools(cached, USER)
+    assert tools.get_data_quality(VERSION)["transaction_count"] == 2
+    assert tools.summarize_cash_flow(VERSION, (date(2026, 9, 1), date(2026, 9, 30)))["net_cash_flow"] == "5.00"
+    assert tools.summarize_by_period(VERSION, "year", "all")["periods"][0]["income"] == "10.00"
+    assert reader.calls == 1
 
 
 def test_get_transactions_normalizes_empty_filters_and_allows_cursor_up_to_max_rows():

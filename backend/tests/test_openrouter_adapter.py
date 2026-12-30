@@ -1,7 +1,14 @@
 import httpx
 import pytest
 
-from app.v2.ai.openrouter import OpenRouterClient, ProviderRejected, ProviderUnavailable
+from app.v2.ai.openrouter import (
+    OpenRouterClient, ProviderRejected, ProviderUnavailable, clear_rate_limit_cooldowns,
+)
+
+
+@pytest.fixture(autouse=True)
+def _reset_cooldowns() -> None:
+    clear_rate_limit_cooldowns()
 
 
 @pytest.mark.parametrize("status", [429, 500, 503])
@@ -103,6 +110,30 @@ def test_rate_limited_model_skipped_on_subsequent_calls_in_same_turn() -> None:
             OpenRouterClient("test-only", client) as model:
         assert model.complete([], [], "auto").content == "ok"
         assert model.complete([], [], "auto").content == "ok"
+    assert models_tried == [
+        "prime-intellect/intellect-4:free",
+        "particle-ai/particle-1:free",
+        "particle-ai/particle-1:free",
+    ]
+
+
+def test_rate_limit_cooldown_shared_across_new_client_instances() -> None:
+    import json
+
+    models_tried: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        model_id = json.loads(request.content)["model"]
+        models_tried.append(model_id)
+        if model_id == "prime-intellect/intellect-4:free":
+            return httpx.Response(429)
+        return httpx.Response(200, json={"choices": [{"message": {"content": "ok", "tool_calls": []}}]})
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        with OpenRouterClient("test-only", client) as first:
+            assert first.complete([], [], "auto").content == "ok"
+        with OpenRouterClient("test-only", client) as second:
+            assert second.complete([], [], "auto").content == "ok"
     assert models_tried == [
         "prime-intellect/intellect-4:free",
         "particle-ai/particle-1:free",

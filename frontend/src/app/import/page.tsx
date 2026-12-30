@@ -158,9 +158,26 @@ export default function ImportPage() {
         PAGE_SIZE,
         options?.focusTransactionId,
         nextFilters,
+        replaceAll,
       );
       if (reqId !== detailReqRef.current) return;
-      setDetail(record);
+      if (replaceAll) {
+        setDetail(record);
+      } else {
+        setDetail((current) => {
+          if (!current || current.import_record.id !== record.import_record.id) return record;
+          return {
+            ...current,
+            import_record: record.import_record,
+            transactions: record.transactions,
+            filtered_total: record.filtered_total,
+            page: record.page,
+            page_size: record.page_size,
+            total: record.total,
+            dataset_version_id: record.dataset_version_id,
+          };
+        });
+      }
       setPageInput(String(record.page));
       if (options?.focusTransactionId) {
         const targetId = options.focusTransactionId;

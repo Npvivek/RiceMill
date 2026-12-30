@@ -41,10 +41,12 @@ class FakeService:
         return ImportPage((record(),), page, page_size, 1)
 
     def get_import(self, user_id, import_id, page, page_size, focus_transaction_id=None,
-                   q=None, direction=None, sheet=None, sort="date_desc", scope="all", category=None):
+                   q=None, direction=None, sheet=None, sort="date_desc", scope="all",
+                   category=None, include_summary=True):
         self.user_ids.append(user_id)
         self.last_filters = {"focus": focus_transaction_id, "q": q, "direction": direction,
-                             "sheet": sheet, "sort": sort, "scope": scope, "category": category}
+                             "sheet": sheet, "sort": sort, "scope": scope, "category": category,
+                             "include_summary": include_summary}
         assert import_id == IMPORT
         transaction = TransactionRecord(TRANSACTION, "Income", 2, date(2026, 9, 1),
                                         "Rice sale", "income", Decimal("12.50"), "Other income",
@@ -141,7 +143,7 @@ def test_get_import_forwards_filters_and_rejects_invalid_sort_or_scope() -> None
     try:
         ok = client_for(service).get(
             f"/v2/imports/{IMPORT}?q=Rice&direction=income&sheet=Income"
-            "&sort=amount_desc&scope=operating&category=Other%20income"
+            "&sort=amount_desc&scope=operating&category=Other%20income&include_summary=false"
         )
         bad_sort = client_for(service).get(f"/v2/imports/{IMPORT}?sort=drop_table")
         bad_scope = client_for(service).get(f"/v2/imports/{IMPORT}?scope=invalid")
@@ -150,7 +152,8 @@ def test_get_import_forwards_filters_and_rejects_invalid_sort_or_scope() -> None
     assert ok.status_code == 200
     assert service.last_filters == {"focus": None, "q": "Rice", "direction": "income",
                                     "sheet": "Income", "sort": "amount_desc",
-                                    "scope": "operating", "category": "Other income"}
+                                    "scope": "operating", "category": "Other income",
+                                    "include_summary": False}
     assert bad_sort.status_code == 422
     assert bad_scope.status_code == 422
 

@@ -15,7 +15,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
 from app.v2.ai.graph import MAX_ACTIVE_SECONDS, DeterministicNodes, AnalysisState, build_analysis_graph
-from app.v2.ai.tools import MAX_ROWS, AnalysisTools, DatasetSnapshot, LedgerRow
+from app.v2.ai.tools import MAX_ROWS, AnalysisTools, CachingDatasetReader, DatasetSnapshot, LedgerRow
 from app.v2.checkpoints import put_checkpoint
 from app.v2.imports.classification import classify_cash_flow_scope
 from app.v2.imports.models import ImportFailure
@@ -331,7 +331,7 @@ class AnalysisService:
             run = self.repository.get(user_id, run_id)
             state = {**state, "run_id": str(run_id), "dataset_version_id": str(run["dataset_version_id"]),
                      "deadline": (datetime.now(timezone.utc) + timedelta(seconds=MAX_ACTIVE_SECONDS)).isoformat()}
-            nodes = DeterministicNodes(AnalysisTools(self.repository, user_id))
+            nodes = DeterministicNodes(AnalysisTools(CachingDatasetReader(self.repository), user_id))
             completed = state.get("stage")
 
             def wrap(stage: str, fn: Any) -> Any:

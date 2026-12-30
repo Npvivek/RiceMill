@@ -47,6 +47,20 @@ class DatasetReader(Protocol):
         """Reject foreign or uncommitted versions before returning canonical rows."""
 
 
+class CachingDatasetReader:
+    """Single-turn / single-run memoizer to avoid reloading all rows per tool call."""
+
+    def __init__(self, inner: DatasetReader) -> None:
+        self._inner = inner
+        self._cache: dict[tuple[UUID, UUID], DatasetSnapshot] = {}
+
+    def load(self, user_id: UUID, version_id: UUID) -> DatasetSnapshot:
+        key = (user_id, version_id)
+        if key not in self._cache:
+            self._cache[key] = self._inner.load(user_id, version_id)
+        return self._cache[key]
+
+
 def _range(start: date, end: date) -> tuple[date, date]:
     if start > end or (end - start).days > 36600:
         raise AnalysisInputError("Date range must be ordered and at most one hundred years.")
