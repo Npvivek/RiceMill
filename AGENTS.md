@@ -21,6 +21,14 @@ Panduranga Rice Mill is two things in one repo: a public website for the mill, a
 - **Archive when done:** move completed feature docs to `docs/tasks/archive/` (superseded Sep 2026 specs live in `docs/archive/`). Do not edit files marked `COMPLETE` or archived recon reports.
 - **Code citations:** in task/archive docs, use line-fragment Markdown links like `[file.py](../../backend/app/file.py#L18)`, without `(line 18)` in the link text.
 
+## Module map (where new features go)
+
+- **Backend domain modules:** `backend/app/v2/<domain>/` (`models.py`, `repository.py`, `storage.py`, `analytics.py`, `service.py` as needed) + routes under `backend/app/v2/api/routes/<domain>.py` registered in `router.py`.
+- **Frontend routes & domain helpers:** `frontend/src/app/<domain>/` (page + `components/` + hooks) and pure helpers in `frontend/src/lib/<domain>/`.
+- **Shared API types:** generated into `frontend/src/lib/api/schema.d.ts` via `make gen-api` (never hand-edit).
+- **Migrations:** additive SQL files in `supabase/migrations/` in timestamp order.
+- **Synthetic sample workbook:** `backend/tests/fixtures/synthetic_mill_accounts.xlsx` (`Data/` is local-only and gitignored).
+
 ## ADLC workflow (for every new feature)
 
 1. **Align:** discuss problem, scope, non-goals, and data/security impact before writing code or docs.

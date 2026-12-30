@@ -11,7 +11,7 @@ check-api:
 
 check-backend:
 	cd backend && .venv/bin/ruff check app tests scripts
-	cd backend && .venv/bin/mypy --follow-imports=silent --ignore-missing-imports app/v2 scripts/export_openapi.py
+	cd backend && .venv/bin/mypy
 	cd backend && .venv/bin/pytest -q
 
 check-frontend:
