@@ -14,11 +14,11 @@ Panduranga Rice Mill is two things in one repo: a public website for the mill, a
 
 ## Documentation layout
 
-- **Read order:** `docs/tasks/README.md` → `docs/architecture.md` (HLD/LLD reference) → active `docs/tasks/<feature>.md` → `docs/specs/decisions.md` (only if touching a settled architectural/security choice).
-- **One file per active feature:** put goal, acceptance criteria, contract changes, safety/test plan, and checklist in `docs/tasks/<feature>.md` (copy [docs/tasks/_template.md](docs/tasks/_template.md)). Do not duplicate content across `docs/specs/` and `docs/tasks/`.
+- **Read order:** `docs/tasks/README.md` → `docs/architecture.md` (HLD/LLD reference) → active `docs/tasks/<feature>.md` → `docs/decisions.md` (only if touching a settled architectural/security choice).
+- **One file per active feature:** put goal, acceptance criteria, contract changes, safety/test plan, and checklist in `docs/tasks/<feature>.md` (copy [docs/tasks/_template.md](docs/tasks/_template.md)).
 - **Living architecture doc:** update [docs/architecture.md](docs/architecture.md) only when a component boundary, schema table, API route, or core pipeline changes.
-- **Decisions are append-only:** use `docs/specs/decisions.md` strictly for hard-to-reverse architectural or security choices (auth, RLS, hosting, schema boundaries). Put small behavioral tweaks in commit/PR descriptions; never rewrite past entries.
-- **Archive when done:** move completed feature docs to `docs/tasks/archive/` and superseded specs to `docs/specs/archive/`. Do not edit files marked `COMPLETE` or archived recon reports.
+- **Decisions are append-only:** use [docs/decisions.md](docs/decisions.md) strictly for hard-to-reverse architectural or security choices (auth, RLS, hosting, schema boundaries). Put small behavioral tweaks in commit/PR descriptions; never rewrite past entries.
+- **Archive when done:** move completed feature docs to `docs/tasks/archive/` (superseded Sep 2026 specs live in `docs/archive/`). Do not edit files marked `COMPLETE` or archived recon reports.
 - **Code citations:** in task/archive docs, use line-fragment Markdown links like `[file.py](../../backend/app/file.py#L18)`, without `(line 18)` in the link text.
 
 ## ADLC workflow (for every new feature)

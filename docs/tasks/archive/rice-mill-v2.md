@@ -1,6 +1,6 @@
 # Rice mill v2 handoff
 
-**Source of truth:** [implementation spec](../specs/ai-backend-and-dashboard.md).
+**Source of truth:** [implementation spec](../../archive/ai-backend-and-dashboard.md).
 
 **Status:** Milestones A and B are deployed. [Milestone C PR #4](https://github.com/Npvivek/RiceMill/pull/4) merged into `main` as `90ef585` on 2026-09-24. Its hosted import flow passed a synthetic upload, duplicate retry, and persisted read; that fixture was removed. [Milestone D PR #6](https://github.com/Npvivek/RiceMill/pull/6) merged as `5bb7645`. Render and Vercel serve that commit, the D runtime migration is applied, and hosted synthetic insights, cancellation, restart, and cold wake passed. The isolated RLS, evaluation, and backup/restore gates below remain open; do not rely on findings for family decisions yet.
 
@@ -30,7 +30,7 @@
 
 **Hosted verification (2026-09-24):** The additive runtime-access SQL completed in Supabase SQL Editor. Render has the Storage publishable-key setting; Vercel has the public v2 API URL for Production and Preview. `/health/live` and `/health/ready` returned 200, and unauthenticated `/v2/imports` returned 401. A newly provisioned workspace owner uploaded a synthetic `.xlsx`: the app displayed 2 transactions, income ₹75.00, and expense ₹50.00. A repeat upload returned the existing import. After reload, the record remained visible; SQL showed 1 import, 1 version, 3 source rows, 2 transactions, and 1 private Storage object. The synthetic object and linked rows were then removed, and all five counts returned to zero. Only the signed-in owner has been provisioned; add the second family user separately after confirming their account. The older branch preview was not redeployed and its origin is not in Render's CORS allowlist; Production is the verified path.
 
-**Scope decision:** [Simplified C](../specs/decisions.md#2026-09-24--simplified-milestone-c-import) supersedes the earlier composite-FK plan for this milestone. Composite FKs, `mapping_rules`, review workflows, and stale-output markers are deferred indefinitely. Ambiguous workbooks fail with a clear error; they are never partially committed. Existing browser reports remain live.
+**Scope decision:** [Simplified C](../../decisions.md#2026-09-24--simplified-milestone-c-import) supersedes the earlier composite-FK plan for this milestone. Composite FKs, `mapping_rules`, review workflows, and stale-output markers are deferred indefinitely. Ambiguous workbooks fail with a clear error; they are never partially committed. Existing browser reports remain live.
 
 ## Milestone D — deterministic analysis
 
@@ -48,6 +48,6 @@
 - [ ] Complete the spec's 20-question business evaluation. No reviewed business-question set with expected arithmetic, references, and explanation judgments was found in the repo; human review is still needed before relying on findings.
 - [ ] Complete an export/restore drill. No isolated restore target was provided; do not restore into the live project.
 
-**D deployment gate:** Production code, runtime permissions, synthetic insights, evidence linkage, cancellation, process restart, cold wake, and fixture cleanup have been observed. The isolated RLS test, 20-question human review, and backup/restore drill remain open. The requested four-route limit makes repeat POST on an expired run the explicit resume action; [the decision log](../specs/decisions.md#2026-09-24--bounded-analysis-state-and-recovery) records the tradeoff. `waiting_review` remains unused because strict C import rejects ambiguous workbooks, and this D release has no review action.
+**D deployment gate:** Production code, runtime permissions, synthetic insights, evidence linkage, cancellation, process restart, cold wake, and fixture cleanup have been observed. The isolated RLS test, 20-question human review, and backup/restore drill remain open. The requested four-route limit makes repeat POST on an expired run the explicit resume action; [the decision log](../../decisions.md#2026-09-24--bounded-analysis-state-and-recovery) records the tradeoff. `waiting_review` remains unused because strict C import rejects ambiguous workbooks, and this D release has no review action.
 
 **Deferred:** any external model provider, including OpenRouter and Jev, needs a separate spec, benchmark, privacy review, error design, and budget. Keep the browser-only reports live during v2 import work; never merge historical workbooks without review.

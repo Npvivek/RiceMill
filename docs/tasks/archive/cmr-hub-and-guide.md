@@ -1,7 +1,7 @@
 # Govt CMR Hub & Plain-English Business Guide (Phase 1)
 
-- **Status:** `APPROVED`
-- **Branch / PR:** `feat/cmr-hub-and-guide`
+- **Status:** `COMPLETE`
+- **Branch / PR:** `feat/cmr-hub-and-guide` (PR #28, `99b75da`)
 - **Owner sign-off:** Approved (`cmr_portal_integration_plan.md` on 2026-12-30 — Phase 1 first)
 
 ## Goal & non-goals
@@ -13,8 +13,8 @@
 - [x] `Govt CMR` link appears in `DashboardShell` sidebar (desktop & mobile) between `Workbook imports` and `Public website`.
 - [x] `Portal Links & Checklist` tab includes a browser-local weekly export checklist (4 core reports + reset) and verified external bookmark links (`target="_blank" rel="noopener noreferrer"`).
 - [x] `Business Guide` tab shows the 6-stage CMR lifecycle flow and searchable 12-term glossary mapped directly from the portal.
-- [ ] `npm run lint --prefix frontend && npm run build --prefix frontend && make check-api` and GitHub CI pass green.
-- [ ] Live verification confirms `/cmr` works on `1280×800` desktop and `390×844` mobile with zero overflow or console errors.
+- [x] `npm run lint --prefix frontend && npm run build --prefix frontend && make check-api` and GitHub CI pass green.
+- [x] Live verification confirms `/cmr` works on `1280×800` desktop and `390×844` mobile with zero overflow or console errors.
 
 ## Contract & safety impact
 - **DB migration:** none

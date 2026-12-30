@@ -1,6 +1,6 @@
 # System Architecture (HLD & LLD)
 
-Living engineering reference for **Panduranga Rice Mill**—grounded in `main` (`e957a10`+). Update this file only when a component boundary, schema table, API route, or core pipeline changes. For *why* hard-to-reverse choices were made, see [docs/specs/decisions.md](specs/decisions.md).
+Living engineering reference for **Panduranga Rice Mill**—grounded in `main` (`cb2d952`). Update this file only when a component boundary, schema table, API route, or core pipeline changes. For *why* hard-to-reverse choices were made, see [docs/decisions.md](decisions.md).
 
 ---
 
@@ -24,7 +24,7 @@ flowchart LR
 
 | Component | Service & Tier | Key Behavior / Constraint |
 |---|---|---|
-| **Frontend** | Vercel (`rice-mill-steel.vercel.app`) | Next.js 16 App Router. Proxy verifies session on protected routes (`/import`, `/dashboard/*`); redirects to `/login?error=service-unavailable` if Supabase Auth is unreachable. |
+| **Frontend** | Vercel (`rice-mill-steel.vercel.app`) | Next.js 16 App Router. Proxy verifies session on protected routes (`/import`, `/import/:path*`, `/cmr`, `/cmr/:path*`, `/dashboard/*`); redirects to `/login?error=service-unavailable` if Supabase Auth is unreachable. |
 | **Backend API** | Render Free (`panduranga-rice-mill-api`) | Dockerized FastAPI. Sleeps after ~15 idle minutes (~20–30s cold wake). **Zero admin/migration credentials** on the server—connects only as `mill_runtime`. |
 | **Auth / DB / Storage** | Supabase Free (`ap-southeast-2`) | Auto-pauses after 7 days of inactivity. Auth uses asymmetric JWKS (`SUPABASE_JWKS_URL`). Postgres enforces membership-scoped RLS via `request.jwt.claim.sub`. Private bucket `mill-workbooks` accepts `.xlsx` up to 10 MB. |
 | **LLM Provider** | OpenRouter (Free tier) | Used strictly for read-only interpretation in **Ask AI**. Shared free pools intermittently return `429`; handled by an ordered fallback chain + deterministic fallback UI. |
@@ -66,7 +66,7 @@ sequenceDiagram
 **Parser rules (`backend/app/v2/imports/parser.py`):**
 - **Ledger-shaped `Summary` sheets** with valid `(date, description, amount)` headers are parsed normally (no blanket `"summary"` skip).
 - **Double-count guards:** `breakup` sheets → excluded per row as `breakdown_reference_sheet`; sheets with both `balance` and `total paid` headers (e.g., `raja paddy`) → excluded per row as `reconciliation_sheet`; `pending|debt|due|balance|stock` sheets → `reference_or_summary_sheet`.
-- **Tiered header matching:** `amount`/`amt` takes priority over `advance`/`total paid`; `description`/`descn` takes priority over `party`/`name`.
+- **Tiered header matching:** `amount`/`amt` takes priority over `advance`/`total paid`; `description`/`descn` takes priority over `party`/`name`. `TOTAL_LABELS` includes `subtotal` and `sub total`; split `Debit`/`Credit` rows with `0.00` are excluded as `zero_amount`.
 - **Hybrid formula handling:**
   - Literal arithmetic (`=50*16`) → evaluated via safe AST allowlist in exact `Decimal` (`formula_evaluated`).
   - Cell-reference formulas (`=C2*D2`) → lazy `data_only=True` numeric cache within `0.000001` float epsilon (`formula_cached`).
@@ -91,14 +91,14 @@ sequenceDiagram
 | `GET /health/live`, `GET /health/ready` | Liveness + DB role (`mill_runtime`) readiness |
 | `GET /v2/me` | Authenticated user identity |
 | `GET /v2/workspaces`, `GET /v2/workspaces/{id}` | Membership-scoped workspace lookup |
-| `POST /v2/imports`, `GET /v2/imports` | Upload/deduplicate `.xlsx`, list paginated imports |
-| `GET /v2/imports/{id}` | Paginated ledger (latest committed `dataset_version`) with optional `q`, `direction`, `sheet`, `category`, `scope`, allowlisted `sort`, `focus_transaction_id`, `excluded_summary`, `available_sheets`, `filtered_total`, `operating_totals`, `non_operating_totals`, `yearly_trends`, `monthly_trends`, `category_breakdown`, `date_outlier_years`, `date_outlier_count`, `value_source`, and `cash_flow_scope` |
-| `GET /v2/imports/{id}/export.csv` | Filtered CSV download (max 25k rows, formula-injection escaping, `Cache-Control: no-store`) |
+| `POST /v2/imports`, `GET /v2/imports` | Upload/deduplicate `.xlsx`, list paginated imports via a single `LEFT JOIN LATERAL` query |
+| `GET /v2/imports/{id}` | Paginated ledger (latest committed `dataset_version`) with optional `q`, `direction`, `sheet`, `category`, `scope`, allowlisted `sort`, `focus_transaction_id`, and `include_summary` (default `true`; skipped on filter/sort/page calls to avoid redundant summary queries). Returns `excluded_summary`, `available_sheets`, `filtered_total`, `operating_totals`, `non_operating_totals`, `yearly_trends`, `monthly_trends`, `category_breakdown`, `date_outlier_years`, `date_outlier_count`, `value_source`, and `cash_flow_scope` |
+| `GET /v2/imports/{id}/export.csv` | Filtered CSV download (bounded two-step JSONB hydrate when `scope != "all"`, max 25k rows, formula-injection escaping, `Cache-Control: no-store`, CORS `expose_headers=["Content-Disposition"]`) |
 | `POST /v2/imports/{id}/reparse` | Re-download stored `.xlsx` with user JWT and append a new committed `dataset_version` (uploader only; history preserved) |
 | `POST /v2/datasets/{version_id}/analysis-runs` | Start or reclaim expired deterministic Insights run (max 3 attempts) |
-| `GET /v2/analysis-runs`, `GET /v2/analysis-runs/{id}` | Fetch runs + findings + inline `evidence` transaction previews |
+| `GET /v2/analysis-runs`, `GET /v2/analysis-runs/{id}` | Fetch runs + findings + inline `evidence` transaction previews (including `cash_flow_scope`) |
 | `POST /v2/analysis-runs/{id}/cancel` | Cancel active run |
-| `GET /v2/conversations?dataset_version_id=...` | List author's threads + `ai_configured` flag |
+| `GET /v2/conversations?dataset_version_id=...` | List author's threads + `ai_configured` flag (batched 2-query `list_for_version()` using `partition by conversation_id`, memoized lightweight `static_findings()`, lazy-mounted in `/import` on first click of **Ask AI**) |
 | `POST /v2/conversations`, `GET /v2/conversations/{id}`, `POST /v2/conversations/{id}/messages` | Create, read, and continue evidence-validated chat threads |
 
 ### D. Deterministic Insights Engine (`backend/app/v2/ai/graph.py`)
@@ -126,8 +126,9 @@ flowchart LR
   Agent -->|"all models 429/5xx/empty"| Fb["Deterministic fallback"]
 ```
 
-- **Read-only tools (`tools.py`):** `get_data_quality`, `summarize_cash_flow`, `summarize_by_period` (`year`/`month`, optional `scope`), `compare_periods`, `breakdown_by_category`, `get_transactions` (supports `query`, `direction`, `category`, `start`, `end`, returning `matching_income`/`matching_expense`/`matching_net`), `find_duplicate_candidates`, `find_unusual_entries`.
-- **OpenRouter ordered fallback chain (`openrouter.py`, `max_tokens = 2000`, 15s timeout):** `OPENROUTER_MODEL` (default `prime-intellect/intellect-4:free`) → `particle-ai/particle-1:free` → `z-ai/glm-5.3:free` → `google/gemma-4-31b-it:free` → `nvidia/nemotron-3.5-lightning:free` → `openrouter/free`. Fails fast on `401`/`403`; logs only `model`, HTTP `status`, and fixed `reason`.
+- **Read-only tools (`tools.py`):** `get_data_quality`, `summarize_cash_flow`, `summarize_by_period` (`year`/`month`, optional `scope`), `compare_periods`, `breakdown_by_category`, `get_transactions` (supports `query`, `direction`, `category`, `start`, `end`, returning `matching_income`/`matching_expense`/`matching_net`), `find_duplicate_candidates`, `find_unusual_entries`. Backed by a per-turn/per-run `CachingDatasetReader` so repeated tool calls reuse the loaded snapshot (`MAX_ROWS = 25,000`).
+- **Budget & retry discipline (`chat_graph.py`):** `MAX_MODEL_CALLS = 5`, `MAX_TOOL_CALLS = 8`. Validation retry forces `tool_choice="none"`, Call 4 forces `tool_choice="none"` synthesis once evidence exists (reserving Call 5 for retry), and tool-call budget overflow synthesizes from gathered evidence before abstaining with an explicit logged reason.
+- **OpenRouter ordered fallback chain (`openrouter.py`, `max_tokens = 2000`, 15s timeout):** `OPENROUTER_MODEL` (default `prime-intellect/intellect-4:free`) → `particle-ai/particle-1:free` → `z-ai/glm-5.3:free` → `google/gemma-4-31b-it:free` → `nvidia/nemotron-3.5-lightning:free` → `openrouter/free`. Uses a thread-safe 60s `RATE_LIMIT_COOLDOWN_SECONDS` skip for `429`ed models, strips tools/falls back to `tool_choice="auto"` on provider `400` `tool_choice` rejections, fails fast on `401`/`403`, and logs only `model`, HTTP `status`, and fixed `reason`.
 - **Safety boundary:** `_bounded_result()` trims oversized tool arrays without mutating during iteration; `citations.py` rejects any digit, number word, float, quote, backtick, forbidden XML, forged ref, or mismatched scalar outside `<cite>`.
 
 ---
@@ -137,8 +138,8 @@ flowchart LR
 | If you are touching… | Must preserve | Record in |
 |---|---|---|
 | Money calculations / totals | `Decimal` on backend, `BigInt` paise on frontend—never floats | `docs/tasks/<feature>.md` |
-| Auth, RLS, pooler, hosting | `mill_runtime` only, port `5432`, membership-scoped RLS, no startup DDL | `docs/specs/decisions.md` (append-only) |
-| Workbook parsing / formulas | Never mutate raw `source_rows`; keep double-count guards explicit | `docs/specs/decisions.md` if policy changes |
+| Auth, RLS, pooler, hosting | `mill_runtime` only, port `5432`, membership-scoped RLS, no startup DDL | `docs/decisions.md` (append-only) |
+| Workbook parsing / formulas | Never mutate raw `source_rows`; keep double-count guards explicit | `docs/decisions.md` if policy changes |
 | FastAPI routes or schemas | Run `make gen-api` and keep `make check` green | PR description + `docs/tasks/<feature>.md` |
 | AI prompts / tools / citation | Read-only tools only; never log keys, prompts, or raw workbook rows | `docs/tasks/<feature>.md` |
 | Legacy reports DB table | Keep `public.reports` intact (UI redirects to `/import`) | — |
