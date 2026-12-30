@@ -30,4 +30,5 @@ test -f .env || cp .env.example .env
 
 - Run all checks: `make check` (`ruff`, `mypy`, `pytest`, `eslint`, `next build`, OpenAPI/TS sync).
 - After changing FastAPI routes or schemas: `make gen-api`.
-- Workflow & docs: [AGENTS.md](AGENTS.md) · [docs/architecture.md](docs/architecture.md) · [docs/tasks/README.md](docs/tasks/README.md).
+- Workflow & docs: [CONTRIBUTING.md](CONTRIBUTING.md) · [AGENTS.md](AGENTS.md) · [docs/architecture.md](docs/architecture.md) · [docs/tasks/README.md](docs/tasks/README.md).
+- Test sample workbook (fake data): `backend/tests/fixtures/synthetic_mill_accounts.xlsx`.
