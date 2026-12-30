@@ -168,14 +168,13 @@ def test_conversation_service_list_for_version_and_dataset_meta() -> None:
     def handler(sql: str, params: dict):
         if "from public.conversations" in sql and "order by created_at desc" in sql:
             return _Result([{"id": thread_1, "dataset_version_id": VERSION, "mode": "chat", "created_at": now}])
-        if "from public.conversations" in sql and "where id = :thread" in sql:
-            return _Result([{"id": thread_1, "dataset_version_id": VERSION, "mode": "chat", "created_at": now}])
-        if "from public.conversation_messages" in sql:
+        if "from public.conversation_messages" in sql and "partition by conversation_id" in sql:
+            assert params["ids"] == [str(thread_1)]
             return _Result([
-                {"id": uuid4(), "author_type": "assistant", "content": "Hi", "segments": [],
-                 "response_kind": "normal", "created_at": now},
-                {"id": uuid4(), "author_type": "user", "content": "Why?", "segments": None,
-                 "response_kind": None, "created_at": now},
+                {"id": uuid4(), "conversation_id": thread_1, "author_type": "user", "content": "Why?",
+                 "segments": None, "response_kind": None, "created_at": now},
+                {"id": uuid4(), "conversation_id": thread_1, "author_type": "assistant", "content": "Hi",
+                 "segments": [], "response_kind": "normal", "created_at": now},
             ])
         if "min(transaction_date)" in sql:
             return _Result([{"earliest_date": date(2026, 1, 1), "latest_date": date(2026, 9, 30),

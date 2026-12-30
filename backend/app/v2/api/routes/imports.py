@@ -262,17 +262,19 @@ def get_import(
     sort: SortOrder = Query(default="date_desc"),
     scope: CashFlowScope = Query(default="all"),
     category: str | None = Query(default=None, max_length=120),
+    include_summary: bool = Query(default=True),
     user: AuthenticatedUser = Depends(get_current_user),
     service: ImportService = Depends(get_import_service),
 ) -> ImportDetailResponse | JSONResponse:
     try:
         if (focus_transaction_id is None and q is None and direction is None
-                and sheet is None and sort == "date_desc" and scope == "all" and category is None):
+                and sheet is None and sort == "date_desc" and scope == "all"
+                and category is None and include_summary):
             result: ImportDetail = service.get_import(UUID(user.id), import_id, page, page_size)
         else:
             result = service.get_import(UUID(user.id), import_id, page, page_size, focus_transaction_id,
                                         q=q, direction=direction, sheet=sheet, sort=sort, scope=scope,
-                                        category=category)
+                                        category=category, include_summary=include_summary)
     except ImportFailure as error:
         return _failure(error)
     return ImportDetailResponse(

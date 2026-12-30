@@ -1262,6 +1262,7 @@ export interface operations {
                 sort?: "date_desc" | "date_asc" | "amount_desc" | "amount_asc";
                 scope?: "all" | "operating" | "non_operating";
                 category?: string | null;
+                include_summary?: boolean;
             };
             header?: never;
             path: {

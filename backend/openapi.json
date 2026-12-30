@@ -2018,6 +2018,16 @@
               ],
               "title": "Category"
             }
+          },
+          {
+            "in": "query",
+            "name": "include_summary",
+            "required": false,
+            "schema": {
+              "default": true,
+              "title": "Include Summary",
+              "type": "boolean"
+            }
           }
         ],
         "responses": {

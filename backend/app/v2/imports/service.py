@@ -91,7 +91,8 @@ class ImportRepository(Protocol):
                q: str | None = None, direction: Direction | None = None,
                sheet: str | None = None, sort: SortOrder = "date_desc",
                scope: CashFlowScope = "all",
-               category: str | None = None) -> ImportDetail:
+               category: str | None = None,
+               include_summary: bool = True) -> ImportDetail:
         """Return a scoped import and one filtered transaction page or raise 404."""
 
     def export_rows(self, user_id: UUID, import_id: UUID, *,
@@ -464,7 +465,8 @@ class PostgresImportRepository:
                q: str | None = None, direction: Direction | None = None,
                sheet: str | None = None, sort: SortOrder = "date_desc",
                scope: CashFlowScope = "all",
-               category: str | None = None) -> ImportDetail:
+               category: str | None = None,
+               include_summary: bool = True) -> ImportDetail:
         order_sql = SORT_CLAUSES.get(sort, SORT_CLAUSES["date_desc"])
         with self._session(user_id) as session:
             workspace_id = self._workspace_id(session, user_id)
@@ -479,14 +481,17 @@ class PostgresImportRepository:
                 if version_id is not None else ("1 = 0", {})
             )
             available_sheets: tuple[str, ...] = ()
-            operating_totals = ScopeTotals(Decimal("0.00"), Decimal("0.00"), Decimal("0.00"), 0)
-            non_operating_totals = ScopeTotals(Decimal("0.00"), Decimal("0.00"), Decimal("0.00"), 0)
+            operating_totals: ScopeTotals | None = None
+            non_operating_totals: ScopeTotals | None = None
             yearly_trends: tuple[PeriodTrendItem, ...] = ()
             monthly_trends: tuple[PeriodTrendItem, ...] = ()
             category_breakdown: tuple[CategorySummaryItem, ...] = ()
             date_outlier_years: tuple[int, ...] = ()
             date_outlier_count = 0
-            if version_id is not None:
+            if include_summary:
+                operating_totals = ScopeTotals(Decimal("0.00"), Decimal("0.00"), Decimal("0.00"), 0)
+                non_operating_totals = ScopeTotals(Decimal("0.00"), Decimal("0.00"), Decimal("0.00"), 0)
+            if include_summary and version_id is not None:
                 sheet_rows = session.execute(text("""
                     select distinct s.sheet_name
                     from public.transactions t
@@ -591,7 +596,6 @@ class PostgresImportRepository:
                 filtered_total = int(session.execute(text(f"""
                     select count(*) from public.transactions t
                     join public.source_rows s on s.id = t.source_row_id
-                    join public.dataset_versions v on v.id = t.dataset_version_id
                     where {where_sql}
                 """), params).scalar_one())
                 if focus_transaction_id is not None:
@@ -600,7 +604,6 @@ class PostgresImportRepository:
                           select t.id, row_number() over (order by {order_sql}) - 1 as position
                           from public.transactions t
                           join public.source_rows s on s.id = t.source_row_id
-                          join public.dataset_versions v on v.id = t.dataset_version_id
                           where {where_sql}
                         ) ranked where id = :focus_id
                     """), {**params, "focus_id": focus_transaction_id}).scalar_one_or_none()
@@ -612,7 +615,6 @@ class PostgresImportRepository:
                            t.direction, t.amount, t.category
                     from public.transactions t
                     join public.source_rows s on s.id = t.source_row_id
-                    join public.dataset_versions v on v.id = t.dataset_version_id
                     where {where_sql}
                     order by {order_sql} limit :limit offset :offset
                 """), {**params, "limit": page_size, "offset": (page - 1) * page_size}).mappings().all()
@@ -621,7 +623,6 @@ class PostgresImportRepository:
                     select t.id, t.description
                     from public.transactions t
                     join public.source_rows s on s.id = t.source_row_id
-                    join public.dataset_versions v on v.id = t.dataset_version_id
                     where {where_sql}
                     order by {order_sql}
                 """), params).mappings().all()
@@ -661,7 +662,7 @@ class PostgresImportRepository:
                 cash_flow_scope=classify_cash_flow_scope(row["description"]),
             ) for row in rows)
             excluded_summary: tuple[ExcludedSummaryItem, ...] = ()
-            if version_id is not None:
+            if include_summary and version_id is not None:
                 grouped = session.execute(text("""
                     select sheet_name, coalesce(exclusion_reason, 'unknown') as reason, count(*)::int as count
                     from public.source_rows
@@ -802,15 +803,17 @@ class ImportService:
                    q: str | None = None, direction: Direction | None = None,
                    sheet: str | None = None, sort: SortOrder = "date_desc",
                    scope: CashFlowScope = "all",
-                   category: str | None = None) -> ImportDetail:
+                   category: str | None = None,
+                   include_summary: bool = True) -> ImportDetail:
         """Read one import and one filtered transaction page, hiding foreign IDs as 404."""
         try:
             if (focus_transaction_id is None and q is None and direction is None
-                    and sheet is None and sort == "date_desc" and scope == "all" and category is None):
+                    and sheet is None and sort == "date_desc" and scope == "all"
+                    and category is None and include_summary):
                 return self._repository.detail(user_id, import_id, page, page_size)
             return self._repository.detail(user_id, import_id, page, page_size, focus_transaction_id,
                                            q=q, direction=direction, sheet=sheet, sort=sort, scope=scope,
-                                           category=category)
+                                           category=category, include_summary=include_summary)
         except SQLAlchemyError as error:
             raise ImportFailure("database_unavailable", "The import database is unavailable.", 503, True) from error
 

@@ -18,7 +18,7 @@ from sqlalchemy.engine import Engine, make_url
 from app.v2.ai.chat_graph import ToolDispatcher, TurnResult, run_turn
 from app.v2.ai.openrouter import MODEL as DEFAULT_MODEL, OpenRouterClient, ProviderRejected
 from app.v2.ai.service import AnalysisFailure, PostgresAnalysisRepository
-from app.v2.ai.tools import AnalysisTools
+from app.v2.ai.tools import AnalysisTools, CachingDatasetReader
 
 ANOMALY_PROMPT = (
     "Inspect data quality, unusual amounts, duplicate candidates, and recent raw descriptions. "
@@ -97,7 +97,34 @@ class ConversationService:
                 order by created_at desc, id desc limit 10
             """), {"workspace": workspace.id, "version": version_id, "user": user_id}).mappings().all()
             threads = [dict(row) for row in rows]
-        return [self.get(user_id, cast_thread["id"]) for cast_thread in threads]
+            if not threads:
+                return []
+            thread_ids = [str(item["id"]) for item in threads]
+            msg_rows = session.execute(text("""
+                select id, conversation_id, author_type, content, segments, response_kind, created_at
+                from (
+                  select id, conversation_id, author_type, content, segments, response_kind, created_at,
+                         row_number() over (
+                           partition by conversation_id
+                           order by created_at desc,
+                             case when author_type = 'assistant' then 1 else 0 end desc, id desc
+                         ) as rn
+                  from public.conversation_messages
+                  where conversation_id = any(cast(:ids as uuid[]))
+                ) ranked
+                where rn <= 100
+                order by conversation_id, created_at asc,
+                  case when author_type = 'assistant' then 1 else 0 end asc, id asc
+            """), {"ids": thread_ids}).mappings().all()
+            grouped: dict[UUID, list[dict[str, Any]]] = {item["id"]: [] for item in threads}
+            for msg in msg_rows:
+                item_dict = dict(msg)
+                conv_id = item_dict.pop("conversation_id")
+                if conv_id in grouped:
+                    grouped[conv_id].append(item_dict)
+            for thread in threads:
+                thread["messages"] = grouped[thread["id"]]
+            return threads
 
     def create(self, user_id: UUID, version_id: UUID,
                mode: Literal["chat", "anomalies"]) -> dict[str, Any]:
@@ -165,7 +192,7 @@ class ConversationService:
                   history: list[dict[str, str]], mode: Literal["chat", "anomalies"]) -> TurnResult:
         if not self.api_key:
             raise ConversationFailure("ai_not_configured", "AI provider is not configured.", 503)
-        tools = AnalysisTools(self.repository, user_id)
+        tools = AnalysisTools(CachingDatasetReader(self.repository), user_id)
         dispatcher = ToolDispatcher(tools, version_id)
         dataset_meta = self._dataset_meta(user_id, version_id)
         try:

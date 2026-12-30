@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 from dataclasses import dataclass
+from threading import Lock
 from typing import Any
 
 import httpx
@@ -21,6 +23,16 @@ FALLBACK_MODELS: tuple[str, ...] = (
 )
 ENDPOINT = "https://openrouter.ai/api/v1/chat/completions"
 MAX_TOKENS = 2000
+RATE_LIMIT_COOLDOWN_SECONDS = 60.0
+
+_RATE_LIMIT_LOCK = Lock()
+_RATE_LIMIT_UNTIL: dict[str, float] = {}
+
+
+def clear_rate_limit_cooldowns() -> None:
+    """Reset process-wide 429 cooldowns (used by isolated tests)."""
+    with _RATE_LIMIT_LOCK:
+        _RATE_LIMIT_UNTIL.clear()
 
 
 class ProviderUnavailable(Exception):
@@ -101,7 +113,14 @@ class OpenRouterClient:
             raise ProviderRejected("AI context exceeds its safe limit.")
         last_unavailable: ProviderUnavailable | None = None
         last_rejected: ProviderRejected | None = None
-        candidates = [m for m in self._models if m not in self._rate_limited_models] or list(self._models)
+        now = time.monotonic()
+        with _RATE_LIMIT_LOCK:
+            cooled = {
+                model_id for model_id in self._models
+                if _RATE_LIMIT_UNTIL.get(model_id, 0.0) > now
+            }
+        skip = self._rate_limited_models | cooled
+        candidates = [m for m in self._models if m not in skip] or list(self._models)
         for model_id in candidates:
             body: dict[str, Any] = {
                 "model": model_id, "messages": messages, "tools": tools,
@@ -133,6 +152,8 @@ class OpenRouterClient:
             if response.status_code == 429 or response.status_code >= 500:
                 if response.status_code == 429:
                     self._rate_limited_models.add(model_id)
+                    with _RATE_LIMIT_LOCK:
+                        _RATE_LIMIT_UNTIL[model_id] = time.monotonic() + RATE_LIMIT_COOLDOWN_SECONDS
                 reason = "rate_limit" if response.status_code == 429 else "server_error"
                 logger.warning("openrouter_attempt_failed model=%s status=%d reason=%s",
                                model_id, response.status_code, reason)
