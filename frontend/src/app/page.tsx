@@ -73,7 +73,7 @@ export default function HomePage() {
           </div>
           <div className="flex items-center gap-1 sm:gap-2">
             <Link href="/products" className="text-sm text-muted-foreground hover:text-amber-700 dark:hover:text-amber-400 hidden sm:block transition-colors px-2">Products</Link>
-            <a href="/contact" className="text-sm text-muted-foreground hover:text-amber-700 dark:hover:text-amber-400 hidden sm:block transition-colors px-2">Contact</a>
+            <Link href="/contact" className="text-sm text-muted-foreground hover:text-amber-700 dark:hover:text-amber-400 hidden sm:block transition-colors px-2">Contact</Link>
             <ThemeToggle />
             <DashboardLink />
             <MobilePublicNav />
@@ -286,7 +286,7 @@ export default function HomePage() {
         <div className="flex flex-col sm:flex-row gap-4 justify-center items-center mb-6 text-amber-200">
           <div className="flex items-center gap-2 text-sm">
             <Phone className="w-4 h-4 text-amber-400" />
-            <span>+91 97030 22892</span>
+            <a href="tel:+919703022892" className="hover:underline">+91 97030 22892</a>
           </div>
           <div className="hidden sm:block text-amber-700">|</div>
           <div className="flex items-center gap-2 text-sm">

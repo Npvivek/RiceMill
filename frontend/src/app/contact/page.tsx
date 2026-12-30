@@ -142,32 +142,36 @@ export default function ContactPage() {
                     <p className="text-sm text-muted-foreground mt-1">Send the prepared message there and we&apos;ll get back to you soon.</p>
                     <p className="text-sm text-muted-foreground mt-1">
                       For faster response, WhatsApp us at{" "}
-                      <a href="https://wa.me/919703022892" className="text-green-600 dark:text-green-400 font-medium hover:underline">
+                      <a href="https://wa.me/919703022892" target="_blank" rel="noopener noreferrer" className="text-green-600 dark:text-green-400 font-medium hover:underline">
                         +91 97030 22892
                       </a>
                     </p>
+                    <Button type="button" variant="outline" size="sm" className="mt-5" onClick={() => setSent(false)}>
+                      Send another message
+                    </Button>
                   </div>
                 ) : (
                   <>
                     <h2 className="font-bold text-foreground text-lg mb-5">Send a Message</h2>
                     <form onSubmit={handleSubmit} className="space-y-4">
                       <div className="space-y-1.5">
-                        <Label>Name *</Label>
-                        <Input name="name" required placeholder="Your name" />
+                        <Label htmlFor="contact-name">Name *</Label>
+                        <Input id="contact-name" name="name" required placeholder="Your name" />
                       </div>
-                      <div className="grid grid-cols-2 gap-3">
+                      <div className="grid sm:grid-cols-2 gap-3">
                         <div className="space-y-1.5">
-                          <Label>Phone</Label>
-                          <Input name="phone" type="tel" inputMode="numeric" placeholder="9876543210" />
+                          <Label htmlFor="contact-phone">Phone</Label>
+                          <Input id="contact-phone" name="phone" type="tel" inputMode="numeric" placeholder="9876543210" />
                         </div>
                         <div className="space-y-1.5">
-                          <Label>Email</Label>
-                          <Input name="email" type="email" placeholder="Optional" />
+                          <Label htmlFor="contact-email">Email</Label>
+                          <Input id="contact-email" name="email" type="email" placeholder="Optional" />
                         </div>
                       </div>
                       <div className="space-y-1.5">
-                        <Label>Message *</Label>
+                        <Label htmlFor="contact-message">Message *</Label>
                         <Textarea
+                          id="contact-message"
                           name="message"
                           required
                           placeholder="e.g. I need 50 quintals of broken rice, or I want to sell paddy…"
@@ -179,7 +183,7 @@ export default function ContactPage() {
                       </Button>
                       <p className="text-xs text-center text-muted-foreground">
                         Or reach us instantly on{" "}
-                        <a href="https://wa.me/919703022892" className="text-green-600 dark:text-green-400 hover:underline font-medium">
+                        <a href="https://wa.me/919703022892" target="_blank" rel="noopener noreferrer" className="text-green-600 dark:text-green-400 hover:underline font-medium">
                           WhatsApp
                         </a>
                       </p>

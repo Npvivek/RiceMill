@@ -7,8 +7,9 @@ export async function refreshSupabaseSession(request: NextRequest) {
   const publishableKey = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
 
   const pathname = request.nextUrl.pathname;
+  const isProtected = pathname.startsWith("/dashboard") || pathname === "/import" || pathname.startsWith("/import/");
   if (!url || !publishableKey) {
-    if (pathname.startsWith("/dashboard") || pathname === "/import") {
+    if (isProtected) {
       return NextResponse.redirect(new URL("/login", request.url));
     }
     return NextResponse.next({ request });
@@ -53,7 +54,7 @@ export async function refreshSupabaseSession(request: NextRequest) {
     return response;
   }
 
-  if ((pathname.startsWith("/dashboard") || pathname === "/import") && !user) {
+  if (isProtected && !user) {
     const loginUrl = new URL("/login", request.url);
     loginUrl.searchParams.set("next", pathname);
     if (authUnavailable) {

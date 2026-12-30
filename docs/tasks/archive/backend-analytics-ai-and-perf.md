@@ -26,7 +26,8 @@
 - [x] Implement parser and import repository fixes + regression tests
 - [x] Implement AI repository, tool, chat graph, and OpenRouter adapter fixes + regression tests
 - [x] Run `make check`, black-box acceptance tests, and code review
-- [ ] Confirm CI green, merge PR to `main`, delete branch, and archive task doc
+- [x] Confirm CI green, merge PR to `main`, delete branch, and archive task doc
 
 ## Release notes / open follow-ups
+- Merged as PR #26 (`9ca2c9f`) with 8/8 CI checks passing; remote branch deleted.
 - Pure backend Python/SQL changes; safe to deploy ahead of or alongside frontend slices.
