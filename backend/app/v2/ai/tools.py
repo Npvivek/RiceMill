@@ -136,17 +136,21 @@ class AnalysisTools:
         filters = filters or {}
         if set(filters) - {"direction", "category", "start", "end", "query"}:
             raise AnalysisInputError("Unsupported transaction filter.")
-        if filters.get("direction") not in (None, "income", "expense"):
+        direction = (filters.get("direction") or "").strip() or None
+        category = (filters.get("category") or "").strip() or None
+        start_raw = (filters.get("start") or "").strip() or None
+        end_raw = (filters.get("end") or "").strip() or None
+        if direction not in (None, "income", "expense"):
             raise AnalysisInputError("Invalid transaction direction.")
         query = (filters.get("query") or "").strip().casefold()
         if len(query) > 120:
             raise AnalysisInputError("Search query must be at most 120 characters.")
-        start = date.fromisoformat(filters["start"]) if "start" in filters else date.min
-        end = date.fromisoformat(filters["end"]) if "end" in filters else date.max
+        start = date.fromisoformat(start_raw) if start_raw is not None else date.min
+        end = date.fromisoformat(end_raw) if end_raw is not None else date.max
         _range(start, end) if start != date.min and end != date.max else None
         data = self._snapshot(version_id)
-        rows = sorted((row for row in data.rows if (not filters.get("direction") or row.direction == filters["direction"])
-                       and (not filters.get("category") or row.category == filters["category"])
+        rows = sorted((row for row in data.rows if (not direction or row.direction == direction)
+                       and (not category or row.category == category)
                        and (not query or query in row.description.casefold())
                        and start <= row.transaction_date <= end), key=lambda row: (row.transaction_date, str(row.id)), reverse=True)
         matched_totals = _totals(tuple(rows))

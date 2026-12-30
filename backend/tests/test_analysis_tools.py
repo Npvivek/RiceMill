@@ -4,7 +4,7 @@ from uuid import uuid4
 
 import pytest
 
-from app.v2.ai.tools import AnalysisInputError, AnalysisTools, DatasetSnapshot, LedgerRow
+from app.v2.ai.tools import MAX_ROWS, AnalysisInputError, AnalysisTools, DatasetSnapshot, LedgerRow
 
 USER = uuid4()
 OTHER = uuid4()
@@ -145,3 +145,34 @@ def test_summarize_by_period_groups_exact_decimal_with_scope_filter():
         tools.summarize_by_period(VERSION, "week", "all")  # type: ignore[arg-type]
     with pytest.raises(AnalysisInputError):
         tools.summarize_by_period(VERSION, "year", "bad")  # type: ignore[arg-type]
+
+
+def test_get_transactions_normalizes_empty_filters_and_allows_cursor_up_to_max_rows():
+    rows = [
+        row(1, "income", "100.00", "Bran sale", "Rice bran"),
+        row(2, "expense", "25.00", "Diesel", "Fuel"),
+    ]
+    tools = AnalysisTools(SeededReader(rows), USER)
+    unfiltered = tools.get_transactions(
+        VERSION,
+        filters={"start": "", "end": "   ", "direction": "", "category": "  ", "query": "  "},
+    )
+    assert unfiltered["total"] == 2
+    assert unfiltered["matching_income"] == "100.00"
+    assert unfiltered["matching_expense"] == "25.00"
+
+    trimmed = tools.get_transactions(
+        VERSION,
+        filters={"start": " 2026-09-01 ", "end": "", "direction": " income ", "category": " Rice bran "},
+    )
+    assert trimmed["total"] == 1
+    assert trimmed["items"][0]["description"] == "Bran sale"
+
+    with pytest.raises(AnalysisInputError, match="direction"):
+        tools.get_transactions(VERSION, filters={"direction": "refund"})
+
+    at_limit = tools.get_transactions(VERSION, cursor=MAX_ROWS, limit=10)
+    assert at_limit["items"] == []
+    assert at_limit["total"] == 2
+    with pytest.raises(AnalysisInputError, match="bounds"):
+        tools.get_transactions(VERSION, cursor=MAX_ROWS + 1, limit=10)

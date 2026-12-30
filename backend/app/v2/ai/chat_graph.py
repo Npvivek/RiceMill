@@ -15,7 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from app.v2.ai.citations import CitationError, CitationSegment, validate_citations
 from app.v2.ai.openrouter import ModelReply, ModelToolCall, ProviderUnavailable
-from app.v2.ai.tools import AnalysisInputError, AnalysisTools
+from app.v2.ai.tools import MAX_ROWS, AnalysisInputError, AnalysisTools
 
 logger = logging.getLogger(__name__)
 
@@ -73,7 +73,7 @@ class CompareArgs(Args):
 
 class TransactionsArgs(Args):
     filters: dict[str, str] = Field(default_factory=dict)
-    cursor: int = Field(default=0, ge=0, le=10_000)
+    cursor: int = Field(default=0, ge=0, le=MAX_ROWS)
     limit: int = Field(default=20, ge=1, le=20)
 
 
@@ -256,14 +256,15 @@ def run_turn(
             context.retried_validation
             or (bool(context.evidence) and context.model_calls >= MAX_MODEL_CALLS - 2)
         )
+        synthesis_instruction = {
+            "role": "user",
+            "content": (
+                "Stop calling tools and write your final concise answer now using ONLY "
+                'flat <cite ref="T1.path">exact scalar</cite> tags matching the tool JSON verbatim.'
+            ),
+        }
         if must_synthesize and not context.retried_validation:
-            prompt.append({
-                "role": "user",
-                "content": (
-                    "Stop calling tools and write your final concise answer now using ONLY "
-                    'flat <cite ref="T1.path">exact scalar</cite> tags matching the tool JSON verbatim.'
-                ),
-            })
+            prompt.append(synthesis_instruction)
         choice = "none" if must_synthesize else ("required" if not context.evidence else "auto")
         try:
             reply = model.complete(prompt, tool_definitions(), choice)
@@ -272,7 +273,25 @@ def run_turn(
             return {"phase": "validate"}
         context.model_calls += 1
         if reply.tool_calls:
+            if must_synthesize:
+                logger.warning("ai_validation_abstained reason=unexpected_tool_calls mode=%s", mode)
+                context.outcome = "abstained"
+                return {"phase": "validate"}
             if context.tool_calls + len(reply.tool_calls) > MAX_TOOL_CALLS:
+                if context.evidence and context.model_calls < MAX_MODEL_CALLS:
+                    synth_prompt = prompt if context.retried_validation else [*prompt, synthesis_instruction]
+                    try:
+                        synth_reply = model.complete(synth_prompt, tool_definitions(), "none")
+                    except ProviderUnavailable:
+                        context.outcome = "fallback"
+                        return {"phase": "validate"}
+                    context.model_calls += 1
+                    if synth_reply.tool_calls:
+                        logger.warning("ai_validation_abstained reason=tool_call_limit mode=%s", mode)
+                        context.outcome = "abstained"
+                        return {"phase": "validate"}
+                    context.draft = synth_reply.content
+                    return {"phase": "validate"}
                 logger.warning("ai_validation_abstained reason=tool_call_limit mode=%s", mode)
                 context.outcome = "abstained"
                 return {"phase": "validate"}

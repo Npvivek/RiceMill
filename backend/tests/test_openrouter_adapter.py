@@ -108,3 +108,28 @@ def test_rate_limited_model_skipped_on_subsequent_calls_in_same_turn() -> None:
         "particle-ai/particle-1:free",
         "particle-ai/particle-1:free",
     ]
+
+
+def test_400_tool_choice_none_retries_without_tools_or_tool_choice() -> None:
+    import json
+
+    seen: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        seen.append(body)
+        if body.get("tool_choice") == "none":
+            return httpx.Response(400, text="tool_choice none is unsupported for this endpoint")
+        return httpx.Response(200, json={"choices": [{"message": {"content": "synthesized", "tool_calls": []}}]})
+
+    tools = [{"type": "function", "function": {"name": "get_data_quality", "parameters": {}}}]
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client, \
+            OpenRouterClient("test-only", client, model="custom/free:model", fallback_models=()) as model:
+        reply = model.complete([{"role": "user", "content": "hi"}], tools, "none")
+
+    assert reply.content == "synthesized"
+    assert len(seen) == 2
+    assert seen[0]["tool_choice"] == "none"
+    assert seen[0]["tools"] == tools
+    assert "tool_choice" not in seen[1]
+    assert "tools" not in seen[1]

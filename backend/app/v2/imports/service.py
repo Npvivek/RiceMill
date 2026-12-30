@@ -382,16 +382,59 @@ class PostgresImportRepository:
     def list(self, user_id: UUID, page: int, page_size: int) -> ImportPage:
         with self._session(user_id) as session:
             workspace_id = self._workspace_id(session, user_id)
-            total = session.execute(text("""
+            total = int(session.execute(text("""
                 select count(*) from public.imports where workspace_id = :workspace_id
-            """), {"workspace_id": workspace_id}).scalar_one()
-            ids = session.execute(text("""
-                select id from public.imports where workspace_id = :workspace_id
-                order by created_at desc, id desc limit :limit offset :offset
+            """), {"workspace_id": workspace_id}).scalar_one())
+            rows = session.execute(text("""
+                select i.id, i.file_name, i.status, i.created_at, i.error_code, i.error_message,
+                  coalesce(sr.source_row_count, 0) as source_row_count,
+                  coalesce(tx.transaction_count, 0) as transaction_count,
+                  coalesce(tx.income_total, 0) as income_total,
+                  coalesce(tx.expense_total, 0) as expense_total
+                from public.imports i
+                left join lateral (
+                  select v.id
+                  from public.dataset_versions v
+                  where v.import_id = i.id
+                    and v.workspace_id = :workspace_id
+                    and v.status = 'committed'
+                  order by v.version_number desc
+                  limit 1
+                ) lv on true
+                left join lateral (
+                  select count(*)::int as source_row_count
+                  from public.source_rows s
+                  where s.dataset_version_id = lv.id
+                ) sr on lv.id is not null
+                left join lateral (
+                  select
+                    count(*)::int as transaction_count,
+                    coalesce(sum(t.amount) filter (where t.direction = 'income'), 0) as income_total,
+                    coalesce(sum(t.amount) filter (where t.direction = 'expense'), 0) as expense_total
+                  from public.transactions t
+                  where t.dataset_version_id = lv.id
+                ) tx on lv.id is not null
+                where i.workspace_id = :workspace_id
+                order by i.created_at desc, i.id desc
+                limit :limit offset :offset
             """), {"workspace_id": workspace_id, "limit": page_size,
-                   "offset": (page - 1) * page_size}).scalars().all()
-            return ImportPage(tuple(self._summary(session, workspace_id, item) for item in ids),
-                              page, page_size, total)
+                   "offset": (page - 1) * page_size}).mappings().all()
+            items = tuple(
+                ImportResult(
+                    id=row["id"],
+                    file_name=row["file_name"],
+                    status=cast(ImportStatus, row["status"]),
+                    source_row_count=int(row["source_row_count"]),
+                    transaction_count=int(row["transaction_count"]),
+                    income_total=Decimal(row["income_total"]),
+                    expense_total=Decimal(row["expense_total"]),
+                    created_at=row["created_at"],
+                    error_code=row["error_code"],
+                    error_message=row["error_message"],
+                )
+                for row in rows
+            )
+            return ImportPage(items, page, page_size, total)
 
     @staticmethod
     def _build_filters(version_id: UUID, workspace_id: UUID, q: str | None,
@@ -652,15 +695,39 @@ class PostgresImportRepository:
             if version_id is None:
                 return summary.file_name, ()
             where_sql, params = self._build_filters(version_id, workspace_id, q, direction, sheet, category)
-            rows = session.execute(text(f"""
-                select t.id, s.sheet_name, s.row_number, s.raw_cells, t.transaction_date, t.description,
-                       t.direction, t.amount, t.category
-                from public.transactions t
-                join public.source_rows s on s.id = t.source_row_id
-                where {where_sql}
-                order by {order_sql}
-                limit :max_rows
-            """), {**params, "max_rows": MAX_EXPORT_ROWS}).mappings().all()
+            if scope == "all":
+                rows = session.execute(text(f"""
+                    select t.id, s.sheet_name, s.row_number, s.raw_cells, t.transaction_date, t.description,
+                           t.direction, t.amount, t.category
+                    from public.transactions t
+                    join public.source_rows s on s.id = t.source_row_id
+                    where {where_sql}
+                    order by {order_sql}
+                    limit :max_rows
+                """), {**params, "max_rows": MAX_EXPORT_ROWS}).mappings().all()
+            else:
+                ordered_candidates = session.execute(text(f"""
+                    select t.id, t.description
+                    from public.transactions t
+                    join public.source_rows s on s.id = t.source_row_id
+                    where {where_sql}
+                    order by {order_sql}
+                """), params).mappings().all()
+                selected_ids = [
+                    item["id"] for item in ordered_candidates
+                    if matches_cash_flow_scope(item["description"], scope)
+                ][:MAX_EXPORT_ROWS]
+                if not selected_ids:
+                    return summary.file_name, ()
+                fetched = session.execute(text("""
+                    select t.id, s.sheet_name, s.row_number, s.raw_cells, t.transaction_date, t.description,
+                           t.direction, t.amount, t.category
+                    from public.transactions t
+                    join public.source_rows s on s.id = t.source_row_id
+                    where t.workspace_id = :workspace_id and t.id = any(cast(:ids as uuid[]))
+                """), {"workspace_id": workspace_id, "ids": [str(item) for item in selected_ids]}).mappings().all()
+                by_id = {item["id"]: item for item in fetched}
+                rows = [by_id[item_id] for item_id in selected_ids if item_id in by_id]
             records = tuple(
                 TransactionRecord(
                     id=row["id"], source_sheet=row["sheet_name"], source_row=row["row_number"],
@@ -674,7 +741,6 @@ class PostgresImportRepository:
                     cash_flow_scope=classify_cash_flow_scope(row["description"]),
                 )
                 for row in rows
-                if matches_cash_flow_scope(row["description"], scope)
             )
             return summary.file_name, records
 
