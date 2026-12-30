@@ -48,7 +48,7 @@ BREAKDOWN_SHEET_PATTERN = re.compile(r"\b(?:breakup|mixed|reconciliation)\b")
 MAX_FORMULA_LEN = 200
 MAX_FORMULA_NODES = 40
 CACHE_FLOAT_EPSILON = Decimal("0.000001")
-TOTAL_LABELS = {"total", "grand total", "closing balance", "opening balance"}
+TOTAL_LABELS = {"total", "subtotal", "sub total", "grand total", "closing balance", "opening balance"}
 MONEY_PATTERN = re.compile(r"^-?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?$")
 
 
@@ -422,13 +422,17 @@ def _parse_sheet(name: str, rows: list[tuple[int, tuple[object, ...], frozenset[
                         continue
                 else:
                     credit, credit_source = _amount(credit_value, location), "literal"
-                if debit and credit:
+                if debit is not None and credit is not None and debit != 0 and credit != 0:
                     excluded.append(ExcludedRow(name, number, raw, "ambiguous_direction"))
                     continue
-                if debit:
+                if debit is not None and debit != 0:
                     signed_amount, direction, value_source = debit, "expense", debit_source or "literal"
-                elif credit:
+                elif credit is not None and credit != 0:
                     signed_amount, direction, value_source = credit, "income", credit_source or "literal"
+                elif debit is not None:
+                    signed_amount, direction, value_source = Decimal("0.00"), "expense", debit_source or "literal"
+                elif credit is not None:
+                    signed_amount, direction, value_source = Decimal("0.00"), "income", credit_source or "literal"
                 else:
                     signed_amount, direction = None, "income"
             else:

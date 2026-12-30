@@ -113,7 +113,14 @@ class OpenRouterClient:
                 if response.status_code == 400 and tool_choice != "auto":
                     lower = response.text.lower()
                     if "tool_choice" in lower or "required" in lower:
-                        response = self._post({**body, "tool_choice": "auto"})
+                        if tool_choice == "none":
+                            retry_body = {
+                                key: value for key, value in body.items()
+                                if key not in ("tools", "tool_choice")
+                            }
+                            response = self._post(retry_body)
+                        else:
+                            response = self._post({**body, "tool_choice": "auto"})
             except httpx.TransportError as error:
                 logger.warning("openrouter_attempt_failed model=%s reason=transport_error", model_id)
                 last_unavailable = ProviderUnavailable("AI provider is temporarily unavailable.")

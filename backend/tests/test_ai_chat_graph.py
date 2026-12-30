@@ -1,11 +1,13 @@
 from uuid import uuid4
 
+from pydantic import ValidationError
 from langgraph.checkpoint.memory import MemorySaver
 import pytest
 
-from app.v2.ai.chat_graph import ToolDispatcher, run_turn
+from app.v2.ai.chat_graph import ToolDispatcher, TransactionsArgs, run_turn
 from app.v2.ai.conversations import scoped_chat_checkpointer
 from app.v2.ai.openrouter import ModelReply, ModelToolCall, ProviderUnavailable
+from app.v2.ai.tools import MAX_ROWS
 
 
 class Reader:
@@ -280,6 +282,23 @@ def test_validation_retry_forces_tool_choice_none_and_logs_limit_abstention(capl
             thread_id=uuid4(),
         )
     assert abstained.kind == "abstained"
+    assert "reason=unexpected_tool_calls" in caplog.text
+
+    invalid_looping = ScriptedModel([
+        ModelReply("", (ModelToolCall(f"bad{i}", "unknown_tool", {}),))
+        for i in range(6)
+    ])
+    caplog.clear()
+    with caplog.at_level("WARNING"):
+        limit_abstained = run_turn(
+            mode="chat",
+            history=[{"role": "user", "content": "Loop invalid"}],
+            dispatcher=dispatcher(),
+            model=invalid_looping,
+            checkpointer=MemorySaver(),
+            thread_id=uuid4(),
+        )
+    assert limit_abstained.kind == "abstained"
     assert "reason=model_call_limit" in caplog.text
 
 
@@ -303,3 +322,77 @@ def test_turn_forces_final_synthesis_before_exhausting_model_budget() -> None:
     )
     assert result.kind == "normal"
     assert choices == ["required", "auto", "auto", "none"]
+
+
+def test_anomalies_tool_limit_overflow_synthesizes_instead_of_abstaining() -> None:
+    choices: list[str] = []
+
+    class OverflowModel:
+        def complete(self, messages, tools, tool_choice):
+            choices.append(tool_choice)
+            if tool_choice == "none":
+                return ModelReply('Count is <cite ref="T2.transaction_count">1</cite>.', ())
+            return ModelReply(
+                "",
+                tuple(ModelToolCall(f"extra-{i}", "get_data_quality", {}) for i in range(5)),
+            )
+
+    result = run_turn(
+        mode="anomalies",
+        history=[{"role": "user", "content": "Inspect"}],
+        dispatcher=dispatcher(),
+        model=OverflowModel(),
+    )
+    assert result.kind == "normal"
+    assert choices == ["auto", "none"]
+    assert [seg.text for seg in result.segments if seg.ref] == ["1"]
+
+
+def test_tool_limit_overflow_abstains_if_synthesis_still_requests_tools_or_falls_back() -> None:
+    still_tools = ScriptedModel([
+        ModelReply("", tuple(ModelToolCall(f"e-{i}", "get_data_quality", {}) for i in range(5))),
+        ModelReply("", (ModelToolCall("bad", "get_data_quality", {}),)),
+    ])
+    abstained = run_turn(
+        mode="anomalies",
+        history=[{"role": "user", "content": "Inspect"}],
+        dispatcher=dispatcher(),
+        model=still_tools,
+    )
+    assert abstained.kind == "abstained"
+
+    unavailable = ScriptedModel([
+        ModelReply("", tuple(ModelToolCall(f"e-{i}", "get_data_quality", {}) for i in range(5))),
+        ProviderUnavailable(),
+    ])
+    fallback = run_turn(
+        mode="anomalies",
+        history=[{"role": "user", "content": "Inspect"}],
+        dispatcher=dispatcher(),
+        model=unavailable,
+    )
+    assert fallback.kind == "fallback"
+
+
+def test_must_synthesize_returning_tool_calls_abstains_cleanly() -> None:
+    model = ScriptedModel([
+        ModelReply("", (ModelToolCall("q1", "get_data_quality", {}),)),
+        ModelReply("Uncited 999.", ()),
+        ModelReply("", (ModelToolCall("q2", "get_data_quality", {}),)),
+    ])
+    result = run_turn(
+        mode="chat",
+        history=[{"role": "user", "content": "How many?"}],
+        dispatcher=dispatcher(),
+        model=model,
+        checkpointer=MemorySaver(),
+        thread_id=uuid4(),
+    )
+    assert result.kind == "abstained"
+
+
+def test_transactions_args_cursor_aligns_with_max_rows() -> None:
+    args = TransactionsArgs(cursor=MAX_ROWS)
+    assert args.cursor == 25_000
+    with pytest.raises(ValidationError):
+        TransactionsArgs(cursor=MAX_ROWS + 1)

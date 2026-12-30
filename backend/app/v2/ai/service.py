@@ -15,7 +15,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
 from app.v2.ai.graph import MAX_ACTIVE_SECONDS, DeterministicNodes, AnalysisState, build_analysis_graph
-from app.v2.ai.tools import AnalysisTools, DatasetSnapshot, LedgerRow
+from app.v2.ai.tools import MAX_ROWS, AnalysisTools, DatasetSnapshot, LedgerRow
 from app.v2.checkpoints import put_checkpoint
 from app.v2.imports.classification import classify_cash_flow_scope
 from app.v2.imports.models import ImportFailure
@@ -78,8 +78,8 @@ class PostgresAnalysisRepository:
                 from public.transactions t
                 join public.source_rows s on s.id = t.source_row_id and s.dataset_version_id = t.dataset_version_id
                 where t.dataset_version_id = :version and t.workspace_id = :workspace
-                order by t.transaction_date, t.id limit 10001
-            """), {"version": version_id, "workspace": workspace.id}).mappings().all()
+                order by t.transaction_date, t.id limit :max_rows
+            """), {"version": version_id, "workspace": workspace.id, "max_rows": MAX_ROWS + 1}).mappings().all()
             counts = session.execute(text("""
                 select count(*) filter (where parse_status = 'excluded') as excluded,
                        count(*) filter (where parse_status = 'review_required') as review
