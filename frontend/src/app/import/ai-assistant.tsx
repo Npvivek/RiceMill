@@ -95,19 +95,11 @@ export function AiAssistant({ versionId, onEvidenceClick }: Props) {
     }
   }
 
-  async function startNewConversation() {
+  function startNewConversation() {
     if (chatBusy || aiConfigured === false) return;
-    setChatBusy(true);
+    setChat(null);
+    setQuestion("");
     setChatError("");
-    try {
-      const fresh = await createV2Conversation(versionId, "chat");
-      setChat(fresh);
-      setQuestion("");
-    } catch (cause) {
-      setChatError(errorText(cause));
-    } finally {
-      setChatBusy(false);
-    }
   }
 
   return (
@@ -185,7 +177,9 @@ export function AiAssistant({ versionId, onEvidenceClick }: Props) {
                       ? "You"
                       : message.response_kind === "fallback"
                         ? "Deterministic fallback"
-                        : "Assistant"}
+                        : message.response_kind === "abstained"
+                          ? "Unverified — review ledger"
+                          : "Assistant"}
                   </p>
                   <p className="whitespace-pre-wrap">
                     {message.author_type === "assistant"

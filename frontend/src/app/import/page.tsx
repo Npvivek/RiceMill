@@ -113,6 +113,12 @@ export default function ImportPage() {
 
   const coldTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const autoSelectedRef = useRef(false);
+  const detailReqRef = useRef(0);
+  const filtersRef = useRef<LedgerFilters>(filters);
+
+  useEffect(() => {
+    filtersRef.current = filters;
+  }, [filters]);
 
   const loadList = useCallback(async (page = 1) => {
     setListLoading(true);
@@ -135,6 +141,7 @@ export default function ImportPage() {
     nextFilters?: LedgerFilters,
     options?: { replaceAll?: boolean; focusTransactionId?: string },
   ) => {
+    const reqId = ++detailReqRef.current;
     const replaceAll = options?.replaceAll ?? false;
     if (replaceAll) {
       setDetailLoading(true);
@@ -152,6 +159,7 @@ export default function ImportPage() {
         options?.focusTransactionId,
         nextFilters,
       );
+      if (reqId !== detailReqRef.current) return;
       setDetail(record);
       setPageInput(String(record.page));
       if (options?.focusTransactionId) {
@@ -164,10 +172,13 @@ export default function ImportPage() {
         }, 60);
       }
     } catch (error) {
+      if (reqId !== detailReqRef.current) return;
       setDetailError(errorMessage(error));
     } finally {
-      setDetailLoading(false);
-      setTableLoading(false);
+      if (reqId === detailReqRef.current) {
+        setDetailLoading(false);
+        setTableLoading(false);
+      }
     }
   }, []);
 
@@ -192,13 +203,13 @@ export default function ImportPage() {
     if (!activeImportId) return;
     const handle = window.setTimeout(() => {
       const trimmed = searchInput.trim();
-      setFilters((current) => {
-        if ((current.q ?? "") === trimmed) return current;
-        const updated: LedgerFilters = { ...current, q: trimmed || undefined };
-        setHighlightedTxId(null);
-        void loadDetail(activeImportId, 1, updated);
-        return updated;
-      });
+      const current = filtersRef.current;
+      if ((current.q ?? "") === trimmed) return;
+      const updated: LedgerFilters = { ...current, q: trimmed || undefined };
+      filtersRef.current = updated;
+      setFilters(updated);
+      setHighlightedTxId(null);
+      void loadDetail(activeImportId, 1, updated);
     }, 300);
     return () => window.clearTimeout(handle);
   }, [searchInput, activeImportId, loadDetail]);
@@ -316,6 +327,10 @@ export default function ImportPage() {
 
   async function handleReparse() {
     if (!detail) return;
+    const confirmed = window.confirm(
+      `Re-parse "${detail.import_record.file_name}" with the latest parser? This appends a new dataset version while keeping the previous version intact.`,
+    );
+    if (!confirmed) return;
     setReparsing(true);
     setUploadMessage("");
     try {
@@ -644,9 +659,11 @@ export default function ImportPage() {
             <div className="space-y-4">
               <div role="tablist" aria-label="Workbook views" className="flex flex-wrap gap-2 border-b border-stone-200 pb-2 dark:border-stone-800">
                 <button
+                  id="tab-ledger"
                   type="button"
                   role="tab"
                   aria-selected={activeTab === "ledger"}
+                  aria-controls="panel-ledger"
                   onClick={() => setActiveTab("ledger")}
                   className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-sm font-medium transition-colors ${
                     activeTab === "ledger"
@@ -661,9 +678,11 @@ export default function ImportPage() {
                   </span>
                 </button>
                 <button
+                  id="tab-trends"
                   type="button"
                   role="tab"
                   aria-selected={activeTab === "trends"}
+                  aria-controls="panel-trends"
                   onClick={() => setActiveTab("trends")}
                   className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-sm font-medium transition-colors ${
                     activeTab === "trends"
@@ -677,9 +696,11 @@ export default function ImportPage() {
                 {detail.dataset_version_id && (
                   <>
                     <button
+                      id="tab-insights"
                       type="button"
                       role="tab"
                       aria-selected={activeTab === "insights"}
+                      aria-controls="panel-insights"
                       onClick={() => setActiveTab("insights")}
                       className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-sm font-medium transition-colors ${
                         activeTab === "insights"
@@ -696,9 +717,11 @@ export default function ImportPage() {
                       )}
                     </button>
                     <button
+                      id="tab-chat"
                       type="button"
                       role="tab"
                       aria-selected={activeTab === "chat"}
+                      aria-controls="panel-chat"
                       onClick={() => setActiveTab("chat")}
                       className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-sm font-medium transition-colors ${
                         activeTab === "chat"
@@ -713,7 +736,7 @@ export default function ImportPage() {
                 )}
               </div>
 
-              <div className={activeTab === "ledger" ? "space-y-3" : "hidden"} role="tabpanel" aria-label="Ledger">
+              <div id="panel-ledger" aria-labelledby="tab-ledger" className={activeTab === "ledger" ? "space-y-3" : "hidden"} role="tabpanel">
                 <div className="flex flex-wrap items-center gap-2 rounded-xl border border-stone-200 bg-white p-3 dark:border-stone-800 dark:bg-gray-900">
                   <div className="relative min-w-[200px] flex-1">
                     <Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-stone-400" />
@@ -933,7 +956,7 @@ export default function ImportPage() {
                 </div>
               </div>
 
-              <div className={activeTab === "trends" ? "block" : "hidden"} role="tabpanel" aria-label="Trends">
+              <div id="panel-trends" aria-labelledby="tab-trends" className={activeTab === "trends" ? "block" : "hidden"} role="tabpanel">
                 <TrendsPanel
                   yearlyTrends={detail.yearly_trends ?? []}
                   monthlyTrends={detail.monthly_trends ?? []}
@@ -948,7 +971,7 @@ export default function ImportPage() {
 
               {detail.dataset_version_id && (
                 <>
-                  <div className={activeTab === "insights" ? "block" : "hidden"} role="tabpanel" aria-label="Insights">
+                  <div id="panel-insights" aria-labelledby="tab-insights" className={activeTab === "insights" ? "block" : "hidden"} role="tabpanel">
                     <InsightsPanel
                       key={`insights:${detail.dataset_version_id}`}
                       versionId={detail.dataset_version_id}
@@ -958,7 +981,7 @@ export default function ImportPage() {
                       onFindingsCountChange={setInsightsCount}
                     />
                   </div>
-                  <div className={activeTab === "chat" ? "block" : "hidden"} role="tabpanel" aria-label="Ask AI">
+                  <div id="panel-chat" aria-labelledby="tab-chat" className={activeTab === "chat" ? "block" : "hidden"} role="tabpanel">
                     <AiAssistant
                       key={`chat:${detail.dataset_version_id}`}
                       versionId={detail.dataset_version_id}
