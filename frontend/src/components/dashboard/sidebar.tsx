@@ -7,6 +7,7 @@ import {
   ChevronLeft,
   ChevronRight,
   ExternalLink,
+  Landmark,
   LogOut,
   Menu,
   ShieldCheck,
@@ -30,6 +31,7 @@ function NavContent({
 }) {
   const pathname = usePathname();
   const importsActive = pathname.startsWith("/import");
+  const cmrActive = pathname.startsWith("/cmr");
   const navItem = (active: boolean) =>
     `group flex h-10 items-center rounded-lg text-sm transition-colors ${
       collapsed ? "justify-center px-0" : "gap-3 px-3"
@@ -72,6 +74,17 @@ function NavContent({
         >
           <Upload className="h-4 w-4 shrink-0" />
           {!collapsed && <span>Workbook imports</span>}
+        </Link>
+        <Link
+          href="/cmr"
+          onClick={onNavigate}
+          aria-current={cmrActive ? "page" : undefined}
+          aria-label={collapsed ? "Govt CMR" : undefined}
+          title={collapsed ? "Govt CMR" : undefined}
+          className={navItem(cmrActive)}
+        >
+          <Landmark className="h-4 w-4 shrink-0" />
+          {!collapsed && <span>Govt CMR</span>}
         </Link>
         <Link
           href="/"
