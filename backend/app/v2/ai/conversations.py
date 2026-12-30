@@ -238,11 +238,22 @@ class ConversationService:
                    "kind": answer.kind})
 
     def static_findings(self, user_id: UUID, version_id: UUID) -> list[dict[str, str]]:
+        """Load only (title, explanation) from the latest analysis run without evidence/checkpoints."""
         try:
-            page = self.repository.list(user_id, version_id, 1, 1)
+            with self.repository._session(user_id) as session:
+                workspace = self.repository._workspace(session, user_id)
+                run_id = session.execute(text("""
+                    select id from public.analysis_runs
+                    where workspace_id = :workspace and dataset_version_id = :version
+                    order by created_at desc, id desc limit 1
+                """), {"workspace": workspace.id, "version": version_id}).scalar_one_or_none()
+                if run_id is None:
+                    return []
+                rows = session.execute(text("""
+                    select title, explanation from public.findings
+                    where analysis_run_id = :run
+                    order by created_at, id
+                """), {"run": run_id}).mappings().all()
+                return [{"title": str(row["title"]), "explanation": str(row["explanation"])} for row in rows]
         except AnalysisFailure:
             return []
-        if not page["items"]:
-            return []
-        return [{"title": finding["title"], "explanation": finding["explanation"]}
-                for finding in page["items"][0]["findings"]]

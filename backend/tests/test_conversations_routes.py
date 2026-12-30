@@ -53,7 +53,36 @@ class FakeService:
         return self._record(user_id, thread_id)
 
     def static_findings(self, user_id: UUID, version_id: UUID) -> list:
-        return []
+        self.calls.append(("static_findings", user_id, version_id))
+        return [{"title": "Check", "explanation": "Review rows."}]
+
+
+def test_list_conversations_memoizes_static_findings_across_fallback_threads() -> None:
+    now = datetime.now(UTC)
+    fallback_threads = [
+        {"id": uuid4(), "dataset_version_id": VERSION, "mode": "chat", "created_at": now,
+         "messages": [{"id": uuid4(), "author_type": "assistant", "content": "Fallback",
+                       "segments": [{"text": "Fallback"}], "response_kind": "fallback",
+                       "created_at": now}]}
+        for _ in range(3)
+    ]
+
+    class FallbackService(FakeService):
+        def list_for_version(self, user_id: UUID, version_id: UUID) -> list[dict]:
+            return fallback_threads
+
+    service = FallbackService()
+    app.dependency_overrides[get_current_user] = lambda: AuthenticatedUser(str(USER), None)
+    app.dependency_overrides[get_conversation_service] = lambda: service
+    try:
+        res = TestClient(app).get(f"/v2/conversations?dataset_version_id={VERSION}")
+        assert res.status_code == 200
+        items = res.json()["items"]
+        assert len(items) == 3
+        assert all(item["fallback_findings"] == [{"title": "Check", "explanation": "Review rows."}] for item in items)
+        assert service.calls.count(("static_findings", USER, VERSION)) == 1
+    finally:
+        app.dependency_overrides.clear()
 
 
 def test_create_send_and_read_use_only_verified_subject() -> None:
@@ -263,25 +292,25 @@ def test_conversation_service_create_chat_vs_anomalies(monkeypatch) -> None:
 
 
 def test_conversation_service_static_findings() -> None:
-    service, _ = _conversation_service(lambda _s, _p: _Result([]))
+    run_id = uuid4()
 
-    class _RepoWithFindings:
-        def __init__(self, result=None, fail=False):
-            self._result = result
-            self._fail = fail
+    empty_service, _ = _conversation_service(lambda sql, _p: _Result(scalar=None))
+    assert empty_service.static_findings(USER, VERSION) == []
 
-        def list(self, _user_id, _version_id, _page, _page_size):
-            if self._fail:
-                raise AnalysisFailure("version_not_found", "Missing", 404)
-            return self._result
+    def handler(sql: str, params: dict):
+        if "from public.analysis_runs" in sql:
+            assert params["version"] == VERSION
+            return _Result(scalar=run_id)
+        if "from public.findings" in sql:
+            assert params["run"] == run_id
+            return _Result([{"title": "Cash flow", "explanation": "Net positive."}])
+        raise AssertionError(f"Unexpected heavy query in static_findings: {sql}")
 
-    service.repository = _RepoWithFindings(fail=True)  # type: ignore[assignment]
-    assert service.static_findings(USER, VERSION) == []
-
-    service.repository = _RepoWithFindings(result={"items": []})  # type: ignore[assignment]
-    assert service.static_findings(USER, VERSION) == []
-
-    service.repository = _RepoWithFindings(  # type: ignore[assignment]
-        result={"items": [{"findings": [{"title": "Cash flow", "explanation": "Net positive.", "severity": "info"}]}]}
-    )
+    service, _ = _conversation_service(handler)
     assert service.static_findings(USER, VERSION) == [{"title": "Cash flow", "explanation": "Net positive."}]
+
+    def failing_workspace(_session, _user_id):
+        raise AnalysisFailure("workspace_denied", "Denied", 403)
+
+    service.repository._workspace = failing_workspace  # type: ignore[method-assign]
+    assert service.static_findings(USER, VERSION) == []

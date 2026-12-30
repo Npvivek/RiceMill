@@ -76,9 +76,20 @@ def get_conversation_service(settings: Settings = Depends(get_settings)) -> Conv
                                settings.openrouter_model)
 
 
-def _response(service: ConversationService, user_id: UUID, record: dict) -> ConversationResponse:
+def _response(
+    service: ConversationService,
+    user_id: UUID,
+    record: dict,
+    findings_cache: dict[UUID, list[dict[str, str]]] | None = None,
+) -> ConversationResponse:
     if record["messages"] and record["messages"][-1]["response_kind"] == "fallback":
-        record["fallback_findings"] = service.static_findings(user_id, record["dataset_version_id"])
+        version_id = record["dataset_version_id"]
+        if findings_cache is not None:
+            if version_id not in findings_cache:
+                findings_cache[version_id] = service.static_findings(user_id, version_id)
+            record["fallback_findings"] = findings_cache[version_id]
+        else:
+            record["fallback_findings"] = service.static_findings(user_id, version_id)
     return ConversationResponse.model_validate(record)
 
 
@@ -96,8 +107,9 @@ def list_conversations(
     try:
         subject = UUID(user.id)
         records = service.list_for_version(subject, dataset_version_id)
+        findings_cache: dict[UUID, list[dict[str, str]]] = {}
         return ConversationListResponse(
-            items=[_response(service, subject, record) for record in records],
+            items=[_response(service, subject, record, findings_cache) for record in records],
             ai_configured=service.ai_configured,
         )
     except (ConversationFailure, AnalysisFailure) as error:

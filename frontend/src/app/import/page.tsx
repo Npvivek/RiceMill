@@ -102,6 +102,7 @@ export default function ImportPage() {
   const [detailLoading, setDetailLoading] = useState(false);
   const [tableLoading, setTableLoading] = useState(false);
   const [activeTab, setActiveTab] = useState<Tab>("ledger");
+  const [chatOpenedVersionId, setChatOpenedVersionId] = useState<string | null>(null);
   const [insightsCount, setInsightsCount] = useState<number | null>(null);
   const [highlightedTxId, setHighlightedTxId] = useState<string | null>(null);
   const [pageInput, setPageInput] = useState("1");
@@ -739,7 +740,10 @@ export default function ImportPage() {
                       role="tab"
                       aria-selected={activeTab === "chat"}
                       aria-controls="panel-chat"
-                      onClick={() => setActiveTab("chat")}
+                      onClick={() => {
+                        if (detail.dataset_version_id) setChatOpenedVersionId(detail.dataset_version_id);
+                        setActiveTab("chat");
+                      }}
                       className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-sm font-medium transition-colors ${
                         activeTab === "chat"
                           ? "bg-amber-100 text-amber-950 dark:bg-amber-900/40 dark:text-amber-200"
@@ -999,11 +1003,13 @@ export default function ImportPage() {
                     />
                   </div>
                   <div id="panel-chat" aria-labelledby="tab-chat" className={activeTab === "chat" ? "block" : "hidden"} role="tabpanel">
-                    <AiAssistant
-                      key={`chat:${detail.dataset_version_id}`}
-                      versionId={detail.dataset_version_id}
-                      onEvidenceClick={handleJumpToTransaction}
-                    />
+                    {(activeTab === "chat" || chatOpenedVersionId === detail.dataset_version_id) && (
+                      <AiAssistant
+                        key={`chat:${detail.dataset_version_id}`}
+                        versionId={detail.dataset_version_id}
+                        onEvidenceClick={handleJumpToTransaction}
+                      />
+                    )}
                   </div>
                 </>
               )}
