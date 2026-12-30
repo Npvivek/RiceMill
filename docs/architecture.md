@@ -33,7 +33,7 @@ flowchart LR
 
 - **Public:** `/` (landing + mobile drawer), `/products` (Products & Availability + clickable WhatsApp/`tel:` rate links), `/contact` (WhatsApp inquiry form; floating FAB removed to avoid mobile overlap).
 - **Auth:** `/login`, `/forgot-passcode`, `/reset-passcode`, `/auth/callback`.
-- **Private (shared `DashboardShell`):** `/import` (default workbench: `Ledger`, `Trends`, `Insights`, `Ask AI`), `/dashboard` → `/import`, `/dashboard/reports` → `/import` (legacy UI retired; `public.reports` table preserved), `/dashboard/workspaces` → `/import`.
+- **Private (shared `DashboardShell`):** `/import` (default workbench: `Ledger`, `Trends`, `Insights`, `Ask AI`), `/cmr` (AP Paddy Procurement Portal links, weekly checklist, and plain-English CMR guide), `/dashboard` → `/import`, `/dashboard/reports` → `/import` (legacy UI retired; `public.reports` table preserved), `/dashboard/workspaces` → `/import`.
 
 ---
 
