@@ -8,7 +8,7 @@ from uuid import UUID, uuid4
 
 from openpyxl import Workbook
 
-import app.v2.imports.service as import_service_module
+import app.v2.imports.repository as import_service_module
 from app.v2.ai.chat_graph import ToolDispatcher, run_turn
 from app.v2.ai.openrouter import ModelReply, ModelToolCall
 from app.v2.ai.tools import MAX_ROWS, AnalysisTools, DatasetSnapshot, LedgerRow

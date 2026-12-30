@@ -10,7 +10,7 @@ from uuid import UUID, uuid4
 import pytest
 from sqlalchemy.exc import OperationalError
 
-import app.v2.imports.service as service_module
+import app.v2.imports.repository as service_module
 from app.v2.imports.models import ImportFailure, ImportResult
 from app.v2.imports.service import ImportService, PostgresImportRepository
 from tests.test_import_parser import workbook_bytes
