@@ -1,6 +1,6 @@
 # AI chat and anomalies implementation
 
-**Spec:** [Conversational AI and Intelligent Anomalies](../specs/ai-chat-and-anomalies.md). **Status:** draft [PR #7](https://github.com/Npvivek/RiceMill/pull/7) prepared; chat migration applied, manual UI test pending.
+**Spec:** [Conversational AI and Intelligent Anomalies](../../archive/ai-chat-and-anomalies.md). **Status:** draft [PR #7](https://github.com/Npvivek/RiceMill/pull/7) prepared; chat migration applied, manual UI test pending.
 
 - [x] Establish a review branch; verify the seven existing tools, scoped database access, import UI, and generated API contract. Preserve raw workbook and transaction rows.
 - [x] Pin the Postgres checkpointer dependency. Add an additive migration for conversation writes and separate LangGraph chat checkpoint tables, with membership-scoped RLS and least-privilege `mill_runtime` grants. Keep schema setup out of request startup.

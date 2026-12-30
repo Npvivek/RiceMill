@@ -154,3 +154,15 @@ Decision: Read the OpenRouter model slug from `OPENROUTER_MODEL` (defaulting to 
 Reason: Free-tier OpenRouter endpoints intermittently reject native tool-use payloads; decoupling the model from code and surfacing explicit setup/fallback states keeps the app trustworthy without relaxing evidence checks.
 Alternatives considered:
 - Remove tool calling or relax numeric citation validation: rejected because unverified model math violates the source-of-truth invariant.
+
+## 2026-12-30 — Read-only operating vs. non-operating cash-flow classification
+Decision: Classify transactions as `operating` vs. `non_operating` purely at read time using deterministic keyword rules in `backend/app/v2/imports/classification.py`, without adding a mutable column or rewriting `transactions` or `source_rows`.
+Reason: Preserves raw workbook rows and canonical ledger totals untouched while letting family members toggle operating performance vs. bank transfers, loans, chits, BGs, and deposits cleanly across Ledger, Trends, Insights, CSV export, and Ask AI.
+Alternatives considered:
+- Persist LLM- or rule-assigned labels into `transactions`: rejected because classification heuristics may evolve and stored ledger rows must remain auditable source truth.
+
+## 2026-12-30 — Zero-credential AP paddy procurement portal integration
+Decision: Treat the AP Paddy Procurement Portal (`paddyprocurement.ap.gov.in`) strictly as a user-driven external source. Never store proprietor credentials, never scrape or call the portal from Render, and never bypass bot checks or CAPTCHAs. Phase 1 ships a protected `/cmr` hub of verified links, a `localStorage` weekly export checklist, and a plain-English CMR guide; Phase 2 will parse manually exported/pasted files.
+Reason: Protects family government portal credentials and complies with portal access controls while still giving the mill a structured CMR learning hub and future reconciliation path.
+Alternatives considered:
+- Automated server-side scraping with stored credentials: rejected on security, reliability, and access-control grounds.
